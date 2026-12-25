@@ -2,14 +2,12 @@
 <#
 .SYNOPSIS
   Изолированные автотесты автономного установщика DanyaVPN-Setup и Portable-архива.
-  Не трогает боевую папку %USERPROFILE%\DanyaVPN, задачу Планировщика и ярлыки.
+  Не трогает боевую папку C:\Users\denbogos\DanyaVPN, задачу Планировщика и ярлыки.
 #>
 param(
     [string]$Version = '',
     [string]$DistDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist'),
-    [ValidateSet('personal','public')][string]$Flavor = 'personal',
-    [switch]$NoOfflineWebView2,
-    [string]$ExpectedWebView2 = "$env:USERPROFILE\DanyaVPN\redist\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+    [ValidateSet('personal','public')][string]$Flavor = 'personal'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,16 +78,12 @@ try {
             if ($magic -ne 'DVPNOVL1') { throw "Неверная сигнатура overlay: $magic" }
             if ($stubSize -ge 500KB) { throw "Слишком большой стаб: $stubSize байт" }
             if ($payloadLength -le 50MB) { throw "Слишком маленький payload: $payloadLength байт" }
-            if ($NoOfflineWebView2) {
-                if ($wvLength -ne 0) { throw "Ожидалась лёгкая сборка без WebView2, но wvLength=$wvLength" }
-            } elseif ($wvLength -le 200MB) {
-                throw "WebView2 не встроен или слишком мал: $wvLength байт"
-            }
+            if ($wvOffset -ne 0 -or $wvLength -ne 0) { throw "Ожидалась сборка без WebView2, но wvOffset=$wvOffset, wvLength=$wvLength" }
             $script:ov = [pscustomobject]@{
                 StubSize = $stubSize; PayloadOffset = $payloadOffset; PayloadLength = $payloadLength
                 WvOffset = $wvOffset; WvLength = $wvLength; TotalSize = $fs.Length
             }
-            "stub=$([math]::Round($stubSize/1KB,1)) КБ, payload=$([math]::Round($payloadLength/1MB,1)) МБ, wv2=$([math]::Round($wvLength/1MB,1)) МБ, итого=$([math]::Round($fs.Length/1MB,1)) МБ"
+            "stub=$([math]::Round($stubSize/1KB,1)) КБ, payload=$([math]::Round($payloadLength/1MB,1)) МБ, итого=$([math]::Round($fs.Length/1MB,1)) МБ"
         } finally {
             $fs.Dispose()
         }
@@ -121,6 +115,9 @@ try {
             foreach ($e in $z.Entries) {
                 $norm = $e.FullName -replace '\\','/'
                 if ($norm -eq 'LICENSE') { $hasLicense = $true }
+                if ($norm -like 'wwwroot/*' -or $norm -like '*WebView*') {
+                    throw "Запрещённый файл WebView/wwwroot в payload: $($e.FullName)"
+                }
                 if ($forbidden -contains $e.FullName -or $forbidden -contains $e.Name) {
                     throw "Запрещённый файл в payload: $($e.FullName)"
                 }
@@ -157,29 +154,25 @@ try {
         } finally { $z.Dispose() }
     }
 
-    # 3. Извлечение и проверка подписи встроенного WebView2
-    Check '3. Встроенный WebView2 (SHA256 + подпись Microsoft)' {
-        if ($NoOfflineWebView2) {
-            if ($script:ov.WvLength -ne 0) { throw "wvLength=$($script:ov.WvLength)" }
-            return 'лёгкая сборка без встроенного WebView2 (пропущено)'
-        }
-        $wvOut = Join-Path $tmp 'wv2.exe'
-        $p = Start-Process -FilePath $setupExe -ArgumentList "--test-webview-extract `"$wvOut`"" -Wait -PassThru
-        if ($p.ExitCode -ne 0) { throw "ExitCode=$($p.ExitCode)" }
-        if (-not (Test-Path -LiteralPath $wvOut -PathType Leaf)) { throw 'Файл wv2.exe не создан' }
-        $sig = Get-AuthenticodeSignature -LiteralPath $wvOut
-        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Microsoft Corporation*') {
-            throw "Плохая подпись: $($sig.Status) / $($sig.SignerCertificate.Subject)"
-        }
-        $detail = 'подпись Microsoft Valid'
-        if (Test-Path -LiteralPath $ExpectedWebView2 -PathType Leaf) {
-            $h1 = (Get-FileHash -LiteralPath $wvOut -Algorithm SHA256).Hash
-            $h2 = (Get-FileHash -LiteralPath $ExpectedWebView2 -Algorithm SHA256).Hash
-            if ($h1 -ne $h2) { throw "SHA256 не совпал: $h1 != $h2" }
-            $detail += ", SHA256 совпал"
-        }
-        Remove-Item -LiteralPath $wvOut -Force
-        $detail
+    # 3. Состав Avalonia UI и профилей в payload.zip (без WebView2)
+    Check '3. Состав Avalonia UI и отсутствие WebView2 в payload.zip' {
+        if ($script:ov.WvLength -ne 0) { throw "wvLength=$($script:ov.WvLength)" }
+        $extractedZip = Join-Path $tmp 'payload.zip'
+        $z = [System.IO.Compression.ZipFile]::OpenRead($extractedZip)
+        try {
+            $names = $z.Entries | ForEach-Object { $_.FullName -replace '\\','/' }
+            $bad = $names | Where-Object { $_ -like 'wwwroot/*' -or $_ -like '*WebView*' }
+            if ($bad) { throw "Найдены остатки WebView2: $($bad -join ', ')" }
+            $required = @(
+                'Avalonia.Desktop.dll','Avalonia.Win32.dll','Avalonia.Skia.dll',
+                'SkiaSharp.dll','libSkiaSharp.dll','libHarfBuzzSharp.dll','av_libglesv2.dll',
+                'profiles/routing-overlay.json'
+            )
+            foreach ($req in $required) {
+                if ($names -notcontains $req) { throw "Отсутствует $req в payload.zip" }
+            }
+            "Avalonia/Skia/routing-overlay OK, WebView2 отсутствует"
+        } finally { $z.Dispose() }
     }
 
     # 4. GUI установщика (--test-gui, проверка выхода за границы контролов)
@@ -192,18 +185,22 @@ try {
     # 5. Тихая установка с тестовой ссылкой
     $testLink = 'vless://00000000-0000-0000-0000-000000000000@example.com:443?encryption=none&security=reality&type=xhttp#Test%20Server'
     Check '5. Тихая установка с тестовой ссылкой' {
-        $p = Start-Process -FilePath $setupExe -ArgumentList "--silent --dir `"$installDir`" --no-task --no-shortcuts --no-launch --skip-webview --link `"$testLink`"" -Wait -PassThru
+        $p = Start-Process -FilePath $setupExe -ArgumentList "--silent --dir `"$installDir`" --no-task --no-shortcuts --no-launch --link `"$testLink`"" -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "ExitCode=$($p.ExitCode)" }
         $mustExist = @(
             'DanyaVPN.exe','Uninstall-DanyaVPN.exe','settings.json',
             'core\xray.exe','core\wintun.dll','core\geoip.dat','core\geosite.dat',
-            'profiles\happ-mode-C-noru.json','wwwroot\index.html'
+            'profiles\happ-mode-C-noru.json','profiles\routing-overlay.json',
+            'Avalonia.Desktop.dll','libSkiaSharp.dll'
         )
         foreach ($rel in $mustExist) {
             if (-not (Test-Path -LiteralPath (Join-Path $installDir $rel) -PathType Leaf)) {
                 throw "Отсутствует $rel"
             }
         }
+        if (Test-Path -LiteralPath (Join-Path $installDir 'wwwroot')) { throw 'Обнаружена папка wwwroot после установки' }
+        $wvLeft = Get-ChildItem -LiteralPath $installDir -Recurse -File -Filter '*WebView*'
+        if ($wvLeft) { throw "Обнаружен файл WebView после установки: $($wvLeft[0].FullName)" }
         $uninstSize = (Get-Item -LiteralPath (Join-Path $installDir 'Uninstall-DanyaVPN.exe')).Length
         if ($uninstSize -ge 500KB) { throw "Деинсталлятор слишком большой: $uninstSize байт" }
         $s = Get-Content -LiteralPath (Join-Path $installDir 'settings.json') -Raw | ConvertFrom-Json
@@ -217,21 +214,41 @@ try {
         "Uninstall=$([math]::Round($uninstSize/1KB,1)) КБ, settings.json OK"
     }
 
-    # 6. Защита существующего settings.json при повторной установке
-    Check '6. Повторная установка не затирает settings.json' {
+    # 6. Защита существующего settings.json и очистка остатков WebView2 при повторной установке
+    Check '6. Повторная установка сохраняет settings.json и чистит WebView2' {
         $sp = Join-Path $installDir 'settings.json'
         $s = Get-Content -LiteralPath $sp -Raw | ConvertFrom-Json
         $s.Mode = 'ai'
         $s | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $sp -Encoding utf8NoBOM
-        $p = Start-Process -FilePath $setupExe -ArgumentList "--silent --dir `"$installDir`" --no-task --no-shortcuts --no-launch --skip-webview" -Wait -PassThru
+        $legacyPaths = @(
+            'wwwroot\index.html',
+            'webview\dummy.dat',
+            'Microsoft.Web.WebView2.Core.dll',
+            'WebView2Loader.dll',
+            'runtimes\win-x64\native\WebView2Loader.dll'
+        )
+        foreach ($lp in $legacyPaths) {
+            $full = Join-Path $installDir $lp
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $full) | Out-Null
+            Set-Content -LiteralPath $full -Value 'legacy' -Encoding ascii
+        }
+        $p = Start-Process -FilePath $setupExe -ArgumentList "--silent --dir `"$installDir`" --no-task --no-shortcuts --no-launch" -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "ExitCode=$($p.ExitCode)" }
         $s2 = Get-Content -LiteralPath $sp -Raw | ConvertFrom-Json
         if ($s2.Mode -ne 'ai') { throw "Mode перезаписан на $($s2.Mode)" }
-        'Mode=ai сохранён'
+        if (-not (Test-Path -LiteralPath (Join-Path $installDir 'core\xray.exe') -PathType Leaf)) {
+            throw 'Отсутствует core\xray.exe после повторной установки'
+        }
+        foreach ($lp in $legacyPaths) {
+            if (Test-Path -LiteralPath (Join-Path $installDir $lp)) { throw "Остаток WebView2 не удалён: $lp" }
+        }
+        if (Test-Path -LiteralPath (Join-Path $installDir 'wwwroot')) { throw 'Папка wwwroot не удалена' }
+        if (Test-Path -LiteralPath (Join-Path $installDir 'webview')) { throw 'Папка webview не удалена' }
+        'Mode=ai и core сохранены, 5 остатков WebView2 удалены'
     }
 
-    # 7. Реальный запуск WebView2 UI (--test 10899 --shot)
-    Check '7. Запуск полного WebView2 UI (не простой режим)' {
+    # 7. Реальный запуск Avalonia UI (--test 10899 --shot)
+    Check '7. Запуск Avalonia UI (--test 10899 --shot)' {
         $shot = Join-Path $tmp 'ui.png'
         $exe = Join-Path $installDir 'DanyaVPN.exe'
         $p = Start-Process -FilePath $exe -WorkingDirectory $installDir -ArgumentList "--test 10899 --shot `"$shot`"" -PassThru
@@ -277,9 +294,11 @@ try {
         $z = [System.IO.Compression.ZipFile]::OpenRead($portableZip)
         try {
             $names = $z.Entries | ForEach-Object { $_.FullName -replace '\\','/' }
-            foreach ($req in 'DanyaVPN/DanyaVPN.exe','DanyaVPN/settings.json','DanyaVPN/README.txt','DanyaVPN/Включить-автозапуск.cmd') {
+            foreach ($req in 'DanyaVPN/DanyaVPN.exe','DanyaVPN/settings.json','DanyaVPN/README.txt','DanyaVPN/Включить-автозапуск.cmd','DanyaVPN/Avalonia.Desktop.dll','DanyaVPN/libSkiaSharp.dll','DanyaVPN/profiles/routing-overlay.json') {
                 if ($names -notcontains $req) { throw "Нет $req в Portable" }
             }
+            $badPortable = $names | Where-Object { $_ -like 'DanyaVPN/wwwroot/*' -or $_ -like '*WebView*' }
+            if ($badPortable) { throw "Найдены остатки WebView2 в Portable: $($badPortable -join ', ')" }
             if ($isPublic -and ($names -notcontains 'DanyaVPN/LICENSE')) { throw 'Нет DanyaVPN/LICENSE в Portable' }
             $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088'
             foreach ($e in $z.Entries) {

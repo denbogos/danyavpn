@@ -1,11 +1,22 @@
+using System.Drawing;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using Avalonia;
+using Avalonia.Controls;
 
 namespace DanyaVPN;
 
 static class Program
 {
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+    public static string AppVersion =>
+        typeof(Program).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion?.Split('+')[0]
+        ?? typeof(Program).Assembly.GetName().Version?.ToString(3)
+        ?? "2.4.1";
 
     [STAThread]
     static int Main(string[] args)
@@ -22,9 +33,9 @@ static class Program
             Gfx.WriteIco(args[1]);
             if (args.Length > 2)
             {
+                Directory.CreateDirectory(args[2]);
                 foreach (var (z, st, tr) in new[] { (256, VpnState.On, false), (32, VpnState.On, true), (32, VpnState.Off, true), (16, VpnState.On, true), (16, VpnState.On, false) })
                     using (var b = Gfx.Logo(z, st, tr)) b.Save(Path.Combine(args[2], $"logo-{z}-{st}-{(tr ? "tray" : "app")}.png"));
-                // Превью трея в реальном размере (16 и 20 px) на тёмной и светлой панели задач, увеличено в 6 раз
                 var states = new[] { VpnState.Off, VpnState.Connecting, VpnState.On, VpnState.Error };
                 using var sheet = new Bitmap(6 * (16 + 20 + 24) * states.Length / 2 + 40, 6 * 2 * 26);
                 using (var g = Graphics.FromImage(sheet))
@@ -49,7 +60,7 @@ static class Program
             }
             return 0;
         }
-        if (args.Length == 2 && args[0] == "--apply-ota" && int.TryParse(args[1],out var parent))
+        if (args.Length == 2 && args[0] == "--apply-ota" && int.TryParse(args[1], out var parent))
             return WindowsUpdate.Apply(parent);
         var s = AppSettings.Load();
         if (args.Length >= 3 && args[0] == "--config")
@@ -86,11 +97,10 @@ static class Program
             return 0;
         }
 
-        ApplicationConfiguration.Initialize();
         var test = args.Length >= 1 && args[0] == "--test" ? (args.Length > 1 && int.TryParse(args[1], out var tp) ? tp : 10899) : 0;
         if (test > 0) XrayConfig.SpdPort = 10841;
-        var shot = Array.IndexOf(args, "--shot");
-        if (shot >= 0 && shot + 1 < args.Length) MainForm.ShotPath = args[shot + 1];
+        var shotIdx = Array.IndexOf(args, "--shot");
+        var shotPath = shotIdx >= 0 && shotIdx + 1 < args.Length ? args[shotIdx + 1] : null;
 
         var suffix = test > 0 ? ".test" : "";
         using var mutex = new Mutex(true, @"Local\DanyaVPN.SingleInstance" + suffix, out var first);
@@ -102,36 +112,29 @@ static class Program
             return 0;
         }
 
-        // Чтобы события VPN приходили в поток окна (WebView2 работает только из него)
-        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        bool updated = args.Length >= 2 && args[0] == "--after-ota" && Guid.TryParseExact(args[1],"N",out _);
+        bool updated = args.Length >= 2 && args[0] == "--after-ota" && Guid.TryParseExact(args[1], "N", out _);
         var reopenFile = Path.Combine(AppSettings.Dir, ".ota-reopen");
         bool reopenAfterOta = updated && File.Exists(reopenFile);
         if (reopenAfterOta) { try { File.Delete(reopenFile); } catch { } }
         bool fromAutostart = args.Contains("--autostart");
-        WindowsUpdate.CleanupStaleStages(AppSettings.Dir);
-        var app = new TrayApp(s, autostart: fromAutostart || (updated && !reopenAfterOta), testSocksPort: test,
-            autoConnect: updated || fromAutostart, forceConnect: fromAutostart);
-        using var wakeTimer = new System.Windows.Forms.Timer { Interval = 200 };
-        wakeTimer.Tick += (_, _) => { if (wake.WaitOne(0)) app.ShowWindow(); };
-        wakeTimer.Start();
-        Application.ApplicationExit += (_, _) => wakeTimer.Stop();
-        if (updated)
+
+        App.LaunchOptions = new StartupConfig
         {
-            void Acknowledge(object? sender,EventArgs e)
-            {
-                if (s.WasConnected && app.Vpn.State != VpnState.On) return;
-                Application.Idle -= Acknowledge;
-                if (EventWaitHandle.TryOpenExisting(@"Local\DanyaVPN-"+args[1],out var signal))
-                {
-                    using(signal) signal.Set();
-                    app.NotifyUpdated(Application.ProductVersion.Split('+')[0]);
-                    _ = Task.Run(async () => { await Task.Delay(2500); WindowsUpdate.CleanupStaleStages(AppSettings.Dir); });
-                }
-            }
-            Application.Idle += Acknowledge;
-        }
-        Application.Run(app);
-        return 0;
+            Settings = s,
+            Autostart = fromAutostart || (updated && !reopenAfterOta),
+            TestSocksPort = test,
+            AutoConnect = updated || fromAutostart,
+            ForceConnect = fromAutostart,
+            Updated = updated,
+            OtaToken = updated ? args[1] : null,
+            ShotPath = shotPath,
+            WakeEvent = wake,
+        };
+
+        return AppBuilder.Configure<App>()
+            .UsePlatformDetect()
+            .WithInterFont()
+            .LogToTrace()
+            .StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
     }
 }

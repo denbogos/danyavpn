@@ -2,24 +2,18 @@
 <#
 .SYNOPSIS
   Собирает чистые (без секретов и личных ссылок) дистрибутивы DanyaVPN для Windows x64:
-   - DanyaVPN-Setup-<версия>.exe       — автономный установщик (.NET Framework 4.8 stub + payload + офлайн WebView2)
+   - DanyaVPN-Setup-<версия>.exe       — автономный установщик (.NET Framework 4.8 stub + payload)
    - DanyaVPN-Portable-<версия>-win-x64.zip — self-contained Portable-версия
 .PARAMETER Core
   Папка с xray.exe, wintun.dll, xray.version, LICENSE, LICENSE-Wintun и базами geoip/geosite.
 .PARAMETER OutDir
   Каталог вывода готовых файлов (по умолчанию clients\windows\dist).
-.PARAMETER WebView2Installer
-  Путь к официальному офлайн-установщику MicrosoftEdgeWebView2RuntimeInstallerX64.exe.
-.PARAMETER NoOfflineWebView2
-  Собрать лёгкий установщик без встраивания офлайн WebView2 Runtime.
 .PARAMETER CopyToApps
-  Скопировать готовые файлы в $env:USERPROFILE\DanyaVPN\dist (существующие не удаляются).
+  Скопировать готовые файлы в Desktop\Claude\DanyaVPN\Приложения (существующие не удаляются).
 #>
 param(
     [string]$Core = "$env:USERPROFILE\DanyaVPN\core",
     [string]$OutDir = "$PSScriptRoot\dist",
-    [string]$WebView2Installer = '',
-    [switch]$NoOfflineWebView2,
     [ValidateSet('personal','public')][string]$Flavor = 'personal',
     [string]$GithubRepo = 'denbogos/danyavpn',
     [switch]$CopyToApps
@@ -64,36 +58,6 @@ if (-not (Test-Path -LiteralPath $cscPath -PathType Leaf)) {
     throw "Не найден компилятор .NET Framework 4.8: $cscPath"
 }
 
-# 1b. Поиск и проверка подписи офлайн-установщика WebView2
-$wv2Path = ''
-if (-not $NoOfflineWebView2) {
-    if ($WebView2Installer) {
-        if (-not (Test-Path -LiteralPath $WebView2Installer -PathType Leaf)) {
-            throw "Не найден указанный установщик WebView2: $WebView2Installer"
-        }
-        $wv2Path = (Resolve-Path -LiteralPath $WebView2Installer).Path
-    } else {
-        $candidates = @(
-            "$env:USERPROFILE\DanyaVPN\redist\MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
-            "$env:USERPROFILE\Downloads\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
-        )
-        foreach ($cand in $candidates) {
-            if (Test-Path -LiteralPath $cand -PathType Leaf) {
-                $wv2Path = $cand
-                break
-            }
-        }
-        if (-not $wv2Path) {
-            throw "Офлайн-установщик MicrosoftEdgeWebView2RuntimeInstallerX64.exe не найден в redist\ или Downloads\. Укажите -WebView2Installer или -NoOfflineWebView2."
-        }
-    }
-    $sig = Get-AuthenticodeSignature -LiteralPath $wv2Path
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Microsoft Corporation*') {
-        throw "Невалидная цифровая подпись WebView2 ($wv2Path): $($sig.Status) / $($sig.SignerCertificate.Subject)"
-    }
-    Write-Host ("Офлайн WebView2: {0} ({1:N1} МБ, подпись Microsoft OK)" -f $wv2Path, ((Get-Item -LiteralPath $wv2Path).Length / 1MB)) -ForegroundColor DarkCyan
-}
-
 # 2. Версия из DanyaVPN.csproj
 [xml]$csprojXml = Get-Content -LiteralPath $appCsproj -Raw -Encoding utf8
 $ver = [string]$csprojXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
@@ -119,19 +83,6 @@ $defaultSettings = @'
 }
 '@
 
-$wv2Hint = if ($NoOfflineWebView2) {
-@"
-Если интерфейс не открывается (редко на старых сборках Windows 10), установите Microsoft Edge WebView2 Runtime:
-https://developer.microsoft.com/microsoft-edge/webview2/
-"@
-} else {
-@"
-Если интерфейс не открывается (редко на старых сборках Windows 10), используйте DanyaVPN-Setup-$ver$flavorSuffix.exe
-(он содержит офлайн-установщик Microsoft Edge WebView2 Runtime) или установите WebView2 вручную:
-https://developer.microsoft.com/microsoft-edge/webview2/
-"@
-}
-
 $readmeText = if ($isPublic) {
 @"
 DanyaVPN $ver (public) — Portable-версия для Windows x64
@@ -151,8 +102,6 @@ DanyaVPN $ver (public) — Portable-версия для Windows x64
 Автозапуск при включении ПК:
 - Вариант 1: в приложении откройте «Настройки» → включите «Запуск вместе с Windows».
 - Вариант 2: запустите от имени администратора файл «Включить-автозапуск.cmd».
-
-$wv2Hint
 
 Лицензия: GNU General Public License v3.0 (см. файл LICENSE).
 Обновления: GitHub Releases ($GithubRepo) с проверкой SHA256SUMS.txt.
@@ -175,8 +124,6 @@ DanyaVPN $ver — Portable-версия для Windows x64
 Автозапуск при включении ПК:
 - Вариант 1: в приложении откройте «Настройки» → включите «Запуск вместе с Windows».
 - Вариант 2: запустите от имени администратора файл «Включить-автозапуск.cmd».
-
-$wv2Hint
 "@
 }
 
@@ -197,7 +144,6 @@ function Write-OverlayInstaller {
     param(
         [string]$StubPath,
         [string]$PayloadPath,
-        [string]$WebViewPath,
         [string]$OutputPath
     )
     $tmpOut = "$OutputPath.tmp"
@@ -224,11 +170,6 @@ function Write-OverlayInstaller {
 
         [int64]$wvOffset = 0
         [int64]$wvLength = 0
-        if ($WebViewPath) {
-            $wvOffset = $outFs.Position
-            $wvLength = (Get-Item -LiteralPath $WebViewPath).Length
-            Copy-FileToStream $WebViewPath $outFs
-        }
 
         $bw = New-Object System.IO.BinaryWriter($outFs, [System.Text.Encoding]::ASCII, $true)
         try {
@@ -250,7 +191,7 @@ function Write-OverlayInstaller {
 try {
     New-Item -ItemType Directory -Force -Path $appStage, $portableApp | Out-Null
 
-    # 3. Publish DanyaVPN.App (self-contained .NET 8, использует системный WebView2 Runtime)
+    # 3. Publish DanyaVPN.App (self-contained .NET 8 + Avalonia UI, без WebView2)
     Write-Host "1/4 Публикация DanyaVPN.App [$Flavor] (self-contained win-x64)..." -ForegroundColor Yellow
     & dotnet publish $appCsproj -c Release -r win-x64 --self-contained true `
         -p:DanyaFlavor=$Flavor -p:DanyaGithubRepo=$GithubRepo `
@@ -277,7 +218,14 @@ try {
         Copy-Item -LiteralPath (Join-Path $geoDir $gf) -Destination (Join-Path $coreDst $gf) -Force
     }
 
-    # 5. Проверка отсутствия секретов в $appStage
+    # 5. Проверка отсутствия секретов и остатков WebView2 в $appStage
+    if (Test-Path -LiteralPath (Join-Path $appStage 'wwwroot')) {
+        throw 'Обнаружена запрещённая папка wwwroot в сборке.'
+    }
+    $legacyWv = Get-ChildItem -LiteralPath $appStage -Recurse -File -Filter '*WebView*'
+    if ($legacyWv) {
+        throw "Обнаружен запрещённый файл WebView в сборке: $($legacyWv[0].FullName)"
+    }
     $forbiddenFiles = @('settings.json', 'config.json', 'xray.log', 'runtime-diag-snapshot.json')
     foreach ($ff in $forbiddenFiles) {
         if (Test-Path -LiteralPath (Join-Path $appStage $ff)) {
@@ -364,7 +312,7 @@ try {
     if (Test-Path -LiteralPath $portableOut) { Remove-Item -LiteralPath $portableOut -Force }
     [IO.Compression.ZipFile]::CreateFromDirectory($portableRoot, $portableOut, [IO.Compression.CompressionLevel]::Optimal, $false)
 
-    # 8. Сборка лёгкого .NET Framework 4.8 стаба + PE-overlay (payload.zip + офлайн WebView2)
+    # 8. Сборка лёгкого .NET Framework 4.8 стаба + PE-overlay (payload.zip, Avalonia UI без WebView2)
     Write-Host "4/4 Сборка автономного установщика DanyaVPN-Setup-$ver$flavorSuffix.exe..." -ForegroundColor Yellow
     $versionCode = @"
 namespace DanyaVPN.Setup
@@ -386,7 +334,7 @@ namespace DanyaVPN.Setup
     if ($LASTEXITCODE -ne 0) { throw 'csc.exe завершился с ошибкой при сборке стаба установщика.' }
 
     $setupOut = Join-Path $OutDir "DanyaVPN-Setup-$ver$flavorSuffix.exe"
-    Write-OverlayInstaller -StubPath $stubExe -PayloadPath $payloadZip -WebViewPath $wv2Path -OutputPath $setupOut
+    Write-OverlayInstaller -StubPath $stubExe -PayloadPath $payloadZip -OutputPath $setupOut
     try { & icacls $setupOut /setintegritylevel Medium | Out-Null } catch { }
 
     Write-Host "`nГотово:" -ForegroundColor Green

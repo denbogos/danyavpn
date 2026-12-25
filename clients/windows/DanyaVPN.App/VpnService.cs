@@ -33,7 +33,7 @@ public sealed class VpnService : IDisposable
     int _restarts;
     long _rx0, _tx0;
     CancellationTokenSource? _probeSession;
-    readonly System.Windows.Forms.Timer _networkDebounce = new() { Interval = 700 };
+    readonly Avalonia.Threading.DispatcherTimer _networkDebounce = new() { Interval = TimeSpan.FromMilliseconds(700) };
     readonly NetworkRecovery _networkRecovery = new();
     string _networkKey = "";
     string _lastEndpointHost = "";
@@ -401,7 +401,7 @@ public sealed class VpnService : IDisposable
 
     public void StartHealthCheck()
     {
-        if (_disposed || State != VpnState.On || _checkingLink || _xray is null || _networkDebounce.Enabled) return;
+        if (_disposed || State != VpnState.On || _checkingLink || _xray is null || _networkDebounce.IsEnabled) return;
         _probeSession ??= new CancellationTokenSource();
         _checkingLink = true;
         Health = TunnelHealth.Checking;
@@ -563,6 +563,6 @@ public sealed class VpnService : IDisposable
         NetworkChange.NetworkAvailabilityChanged -= NetworkChanged;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         Stop();
-        _networkDebounce.Dispose();
+        _networkDebounce.Stop();
     }
 }

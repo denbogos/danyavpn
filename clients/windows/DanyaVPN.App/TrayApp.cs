@@ -1,41 +1,51 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using DanyaVPN.UI;
+using WinForms = System.Windows.Forms;
 
 namespace DanyaVPN;
 
-/// <summary>Значок в трее + окно + VPN. Все команды интерфейса проходят здесь.</summary>
-public sealed class TrayApp : ApplicationContext
+/// <summary>Значок в трее + окно Avalonia + VPN. Все команды интерфейса проходят здесь.</summary>
+public sealed class TrayApp : IDisposable
 {
     public AppSettings Settings { get; }
     public VpnService Vpn { get; }
-    readonly NotifyIcon _tray;
-    readonly MainForm _form;
+    readonly IClassicDesktopStyleApplicationLifetime _desktop;
+    readonly WinForms.NotifyIcon _tray;
+    readonly MainWindow _window;
+    DispatcherTimer? _testTimer;
     VpnState _lastState = VpnState.Off;
 
     // Результаты замеров (живут, пока работает программа)
     double _down = -1, _up = -1;
     bool _speeding;
     string _line = "", _lineKind = "";
-    /// <summary>«Измерено в 11:53 · Fornex» — живёт вместе с результатами скорости, проверка связи его не стирает.</summary>
-    string _speedLine = "";
+    string _speedLine = "", _speedAt = "";
     string? _pinging;
 
-    public TrayApp(AppSettings s, bool autostart, int testSocksPort = 0, bool autoConnect = false, bool forceConnect = false)
+    public TrayApp(IClassicDesktopStyleApplicationLifetime desktop, AppSettings s, bool autostart,
+        int testSocksPort = 0, bool autoConnect = false, bool forceConnect = false, string? shotPath = null)
     {
+        _desktop = desktop;
         Settings = s;
         Vpn = new VpnService(s) { TestSocksPort = testSocksPort };
-        _form = new MainForm(this);
-        _tray = new NotifyIcon { Visible = true, Icon = Gfx.LogoIcon(32, VpnState.Off, tray: true), Text = "DanyaVPN — отключён" };
-        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
-        _tray.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
-        _tray.BalloonTipClicked += (_, _) => { if (_balloonIsUpdate) ShowWindow(); };
-        _tray.ContextMenuStrip = new ContextMenuStrip();
+        MainWindow.ShotPath = shotPath;
+        _window = new MainWindow(this);
+        _desktop.MainWindow = _window;
+
+        _tray = new WinForms.NotifyIcon { Visible = true, Icon = Gfx.LogoIcon(32, VpnState.Off, tray: true), Text = "DanyaVPN — отключён" };
+        _tray.MouseClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) Dispatcher.UIThread.Post(ShowWindow); };
+        _tray.MouseDoubleClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) Dispatcher.UIThread.Post(ShowWindow); };
+        _tray.BalloonTipClicked += (_, _) => { if (_balloonIsUpdate) Dispatcher.UIThread.Post(ShowWindow); };
+        _tray.ContextMenuStrip = new WinForms.ContextMenuStrip();
         _tray.ContextMenuStrip.Opening += (_, _) => BuildTrayMenu(_tray.ContextMenuStrip);
+
         Vpn.Changed += OnVpnChanged;
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
-        {
-            if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && Settings.Theme == "auto") _form.ApplyTheme();
-        };
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemThemeChanged;
+
         if (!autostart) ShowWindow();
         if (forceConnect || ((autostart || autoConnect) && s.WasConnected))
         {
@@ -45,42 +55,55 @@ public sealed class TrayApp : ApplicationContext
         if (testSocksPort > 0) StartTestControl();
     }
 
+    void OnSystemThemeChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && Settings.Theme == "auto")
+            Dispatcher.UIThread.Post(_window.ApplyTheme);
+    }
+
     /// <summary>
-    /// Только тестовый режим (--test): команды из файла testcmd.txt — «js …», «shot путь.png», «cmd {json}».
+    /// Только тестовый режим (--test): команды из файла testcmd.txt — «shot путь.png», «dlg settings», «cmd {json}», «wait мс», «size ш в».
     /// Нужно, чтобы проверять окно с ПК, не трогая экран пользователя.
     /// </summary>
     void StartTestControl()
     {
         var file = Path.Combine(AppSettings.Dir, "testcmd.txt");
-        var t = new System.Windows.Forms.Timer { Interval = 400 };
-        t.Tick += async (_, _) =>
+        _testTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        bool busy = false;
+        _testTimer.Tick += async (_, _) =>
         {
-            if (!File.Exists(file)) return;
+            if (busy || !File.Exists(file)) return;
             string[] lines;
             try { lines = File.ReadAllLines(file); File.Delete(file); } catch { return; }
-            foreach (var l in lines)
+            busy = true;
+            try
             {
-                if (l.StartsWith("js ")) await _form.Js(l[3..]);
-                else if (l.StartsWith("shot ")) await _form.Shot(l[5..]);
-                else if (l.StartsWith("cmd ")) { var m = JsonNode.Parse(l[4..])!.AsObject(); Command(m["cmd"]!.GetValue<string>(), m, _form); }
-                else if (l.StartsWith("wait ")) await Task.Delay(int.Parse(l[5..]));
-                else if (l.StartsWith("size ")) { var p = l[5..].Split(' '); _form.ClientSize = new(int.Parse(p[0]), int.Parse(p[1])); }
+                foreach (var l in lines)
+                {
+                    if (string.IsNullOrWhiteSpace(l)) continue;
+                    if (l.StartsWith("shot ")) await _window.Shot(l[5..].Trim());
+                    else if (l.StartsWith("dlg ")) _window.OpenDialogByName(l[4..].Trim());
+                    else if (l.StartsWith("cmd "))
+                    {
+                        var m = JsonNode.Parse(l[4..])!.AsObject();
+                        Command(m["cmd"]!.GetValue<string>(), m);
+                    }
+                    else if (l.StartsWith("wait ")) await Task.Delay(int.Parse(l[5..].Trim()));
+                    else if (l.StartsWith("size "))
+                    {
+                        var p = l[5..].Trim().Split(' ');
+                        _window.Width = int.Parse(p[0]);
+                        _window.Height = int.Parse(p[1]);
+                    }
+                }
             }
+            catch { }
+            finally { busy = false; }
         };
-        t.Start();
+        _testTimer.Start();
     }
 
-    public bool IsDark() => Settings.Theme == "dark" || (Settings.Theme == "auto" && SystemIsDark());
-
-    static bool SystemIsDark()
-    {
-        try
-        {
-            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            return k?.GetValue("AppsUseLightTheme") is int v && v == 0;
-        }
-        catch { return true; }
-    }
+    public bool IsDark() => Settings.Theme == "dark" || (Settings.Theme == "auto" && Palette.SystemIsDark());
 
     WindowsUpdate.Plan? _pending;
     WindowsUpdate.PublicRelease? _pendingPublic;
@@ -102,7 +125,7 @@ public sealed class TrayApp : ApplicationContext
         if (_updating || _quitting) return;
         _updating = true;
         _updateText = "Проверяю обновления…";
-        _form.Push();
+        PushUi();
         try
         {
             bool endpointChanged = false;
@@ -125,7 +148,7 @@ public sealed class TrayApp : ApplicationContext
             if (Vpn.State != VpnState.On || Vpn.TestSocksPort != 0)
             {
                 _updateText = "Сначала подключитесь к серверу DanyaVPN";
-                if (notifyResult) { if (_form.Visible) _form.Toast(_updateText); else Balloon(_updateText); }
+                if (notifyResult) { if (_window.IsVisible) _window.Toast(_updateText); else Balloon(_updateText); }
                 return;
             }
             var plan = await WindowsUpdate.Check();
@@ -134,26 +157,27 @@ public sealed class TrayApp : ApplicationContext
             {
                 _pending = null;
                 _updateText = "Установлены последние версии";
-                if (notifyResult) { if (_form.Visible) _form.Toast(_updateText); else Balloon(_updateText); }
+                if (notifyResult) { if (_window.IsVisible) _window.Toast(_updateText); else Balloon(_updateText); }
             }
             else if (!install || _pending == null || !_pending.Manifest.SequenceEqual(plan.Manifest))
             {
                 _pending = plan;
                 _updateText = plan.Description;
-                if (notifyResult && _form.Visible) _form.Toast("Доступно обновление · " + _updateText);
-                if (automatic || (notifyResult && !_form.Visible))
+                if (notifyResult && _window.IsVisible) _window.Toast("Доступно обновление · " + _updateText);
+                if (automatic || (notifyResult && !_window.IsVisible))
                     Balloon("Доступно обновление · " + _updateText + ". Нажмите, чтобы открыть.", isUpdate: true);
             }
             else
             {
-                var progress = new Progress<string>(text => {
-                    if (!_quitting && _updating) { _updateText = text; _form.Push(); }
+                var progress = new Progress<string>(text =>
+                {
+                    if (!_quitting && _updating) { _updateText = text; PushUi(); }
                 });
-                var worker = await Task.Run(() => WindowsUpdate.Stage(plan,progress));
+                var worker = await Task.Run(() => WindowsUpdate.Stage(plan, progress));
                 if (_quitting) return;
                 Settings.WasConnected = Vpn.State == VpnState.On;
                 Settings.Save();
-                if (_form.Visible)
+                if (_window.IsVisible)
                 {
                     try { File.WriteAllText(Path.Combine(AppSettings.Dir, ".ota-reopen"), "1"); } catch { }
                 }
@@ -163,18 +187,19 @@ public sealed class TrayApp : ApplicationContext
         }
         catch (Exception ex)
         {
-            _updateText = ex switch {
+            _updateText = ex switch
+            {
                 System.Security.Cryptography.CryptographicException => "Подпись или сумма файла не совпала. Установка отменена.",
                 HttpRequestException or TaskCanceledException => "Канал недоступен. Проверьте подключение к серверу DanyaVPN.",
                 _ => "Обновление не выполнено · " + ex.GetType().Name
             };
-            if (notifyResult) { if (_form.Visible) _form.Toast(_updateText); else Balloon(_updateText); }
+            if (notifyResult) { if (_window.IsVisible) _window.Toast(_updateText); else Balloon(_updateText); }
             if (automatic) _nextCheck = DateTime.UtcNow.AddMinutes(30);
         }
         finally
         {
             _updating = false;
-            if (!_quitting) _form.Push();
+            if (!_quitting) PushUi();
         }
     }
 
@@ -183,7 +208,7 @@ public sealed class TrayApp : ApplicationContext
         if (_updating || _quitting) return;
         _updating = true;
         _updateText = "Проверяю обновления…";
-        _form.Push();
+        PushUi();
         try
         {
             var rel = await WindowsUpdate.CheckPublicAsync();
@@ -192,20 +217,21 @@ public sealed class TrayApp : ApplicationContext
             {
                 _pendingPublic = null;
                 _updateText = "Установлена последняя версия";
-                if (notifyResult) { if (_form.Visible) _form.Toast(_updateText); else Balloon(_updateText); }
+                if (notifyResult) { if (_window.IsVisible) _window.Toast(_updateText); else Balloon(_updateText); }
             }
             else if (!install || _pendingPublic?.Version != rel.Version)
             {
                 _pendingPublic = rel;
                 _updateText = $"Доступна версия {rel.Version}";
-                if (notifyResult && _form.Visible) _form.Toast("Доступно обновление · " + _updateText);
-                if (automatic || (notifyResult && !_form.Visible))
+                if (notifyResult && _window.IsVisible) _window.Toast("Доступно обновление · " + _updateText);
+                if (automatic || (notifyResult && !_window.IsVisible))
                     Balloon("Доступно обновление · " + _updateText + ". Нажмите, чтобы открыть.", isUpdate: true);
             }
             else
             {
-                var progress = new Progress<string>(text => {
-                    if (!_quitting && _updating) { _updateText = text; _form.Push(); }
+                var progress = new Progress<string>(text =>
+                {
+                    if (!_quitting && _updating) { _updateText = text; PushUi(); }
                 });
                 var path = await WindowsUpdate.DownloadPublicAssetAsync(rel, progress);
                 if (_quitting) return;
@@ -224,12 +250,13 @@ public sealed class TrayApp : ApplicationContext
         }
         catch (Exception ex)
         {
-            _updateText = ex switch {
+            _updateText = ex switch
+            {
                 System.Security.Cryptography.CryptographicException => "Контрольная сумма файла не совпала. Загрузка отменена.",
                 HttpRequestException or TaskCanceledException => "GitHub Releases недоступен. Попробуйте позже.",
                 _ => "Обновление не выполнено · " + ex.GetType().Name
             };
-            if (notifyResult) { if (_form.Visible) _form.Toast(_updateText); else Balloon(_updateText); }
+            if (notifyResult) { if (_window.IsVisible) _window.Toast(_updateText); else Balloon(_updateText); }
             if (automatic) _nextCheck = DateTime.UtcNow.AddMinutes(30);
         }
         finally
@@ -242,15 +269,17 @@ public sealed class TrayApp : ApplicationContext
                     {
                         var (updated, _) = await GeoUpdater.UpdateAsync(Settings, VpnService.CoreDir);
                         if (updated && !_quitting)
-                            _form.BeginInvoke(() => { if (Vpn.State == VpnState.On) Vpn.Reconnect(); _form.Push(); });
+                            Dispatcher.UIThread.Post(() => { if (Vpn.State == VpnState.On) Vpn.Reconnect(); PushUi(); });
                     }
                     catch { }
                 });
             }
             _updating = false;
-            if (!_quitting) _form.Push();
+            if (!_quitting) PushUi();
         }
     }
+
+    void PushUi() => Dispatcher.UIThread.Post(() => { if (!_quitting) _window.Push(StateForUi()); });
 
     void OnVpnChanged()
     {
@@ -262,7 +291,7 @@ public sealed class TrayApp : ApplicationContext
             && Vpn.TestSocksPort == 0 && DateTime.UtcNow >= _nextCheck)
         {
             _nextCheck = DateTime.UtcNow.AddHours(2);
-            _ = Update(false,true);
+            _ = Update(false, true);
         }
         _tray.Icon = Gfx.LogoIcon(32, Vpn.State, tray: true);
         var t = Vpn.State switch
@@ -273,23 +302,23 @@ public sealed class TrayApp : ApplicationContext
             _ => "DanyaVPN — отключён",
         };
         _tray.Text = t.Length > 63 ? t[..63] : t;
-        if (Vpn.State == VpnState.Error && _lastState != VpnState.Error && !_form.Visible)
-            _tray.ShowBalloonTip(5000, "DanyaVPN", Vpn.Message, ToolTipIcon.Warning);
-        if (Vpn.State != VpnState.On) { _down = _up = -1; _speedLine = ""; if (!_speeding) _line = ""; }
+        if (Vpn.State == VpnState.Error && _lastState != VpnState.Error && !_window.IsVisible)
+            _tray.ShowBalloonTip(5000, "DanyaVPN", Vpn.Message, WinForms.ToolTipIcon.Warning);
+        if (Vpn.State != VpnState.On) { _down = _up = -1; _speedLine = ""; _speedAt = ""; if (!_speeding) _line = ""; }
         _lastState = Vpn.State;
-        _form.Push();
+        PushUi();
     }
 
     public void Balloon(string text, bool isUpdate = false)
     {
         _balloonIsUpdate = isUpdate;
-        _tray.ShowBalloonTip(4000, "DanyaVPN", text, ToolTipIcon.Info);
+        _tray.ShowBalloonTip(4000, "DanyaVPN", text, WinForms.ToolTipIcon.Info);
     }
 
     public void NotifyUpdated(string version)
     {
         var text = "Обновление установлено · " + version;
-        if (_form.Visible) _form.Toast(text);
+        if (_window.IsVisible) _window.Toast(text);
         else Balloon(text);
     }
 
@@ -298,7 +327,7 @@ public sealed class TrayApp : ApplicationContext
         _ = Task.Run(async () =>
         {
             await Subscriptions.RefreshStale(Settings);
-            if (_form.IsHandleCreated && !_form.IsDisposed) _form.BeginInvoke(_form.Push);
+            PushUi();
         });
         bool canCheckOnShow = BuildConfig.IsPersonal
             ? (Vpn.State == VpnState.On && Vpn.Health == TunnelHealth.Ok)
@@ -313,9 +342,9 @@ public sealed class TrayApp : ApplicationContext
 
     // ==================== Команды интерфейса ====================
 
-    public void Command(string cmd, JsonObject m, MainForm f)
+    public void Command(string cmd, JsonObject? m = null)
     {
-        string S(string k) => m[k]?.GetValue<string>() ?? "";
+        string S(string k) => m?[k]?.GetValue<string>() ?? "";
         switch (cmd)
         {
             case "autoUpdates": Settings.AutoUpdates = !Settings.AutoUpdates; Settings.Save(); break;
@@ -328,7 +357,7 @@ public sealed class TrayApp : ApplicationContext
                 if (Settings.Mode != S("key")) { Settings.Mode = S("key"); Settings.Save(); Vpn.Reconnect(); }
                 break;
             case "toggleGroup": { var g = S("id"); Settings.SetCollapsed(g, !Settings.Collapsed(g)); Settings.Save(); break; }
-            case "groupMove": Settings.Move(S("id"), m["dir"]!.GetValue<int>()); Settings.Save(); break;
+            case "groupMove": Settings.Move(S("id"), m?["dir"]?.GetValue<int>() ?? 0); Settings.Save(); break;
             case "pingAll": Ping(Settings.AllServers().Select(x => x.Link).ToList(), "all"); break;
             case "pingGroup":
             {
@@ -339,9 +368,15 @@ public sealed class TrayApp : ApplicationContext
             }
             case "check": Check(); break;
             case "speed": Speed(); break;
-            case "addClipboard": AddText(Clipboard.ContainsText() ? Clipboard.GetText() : "", f); break;
-            case "importFile": ImportFile(f); break;
-            case "addSub": AddSub(S("url"), f); break;
+            case "addClipboard":
+            {
+                string clip = "";
+                try { if (WinForms.Clipboard.ContainsText()) clip = WinForms.Clipboard.GetText(); } catch { }
+                AddText(clip);
+                break;
+            }
+            case "importFile": _ = ImportFileAsync(); return;
+            case "addSub": AddSub(S("url")); break;
             case "rename":
             {
                 var s = Settings.Servers.FirstOrDefault(x => x.Link == S("link"));
@@ -352,7 +387,7 @@ public sealed class TrayApp : ApplicationContext
             {
                 var s = Settings.Servers.FirstOrDefault(x => x.Link == S("link"));
                 if (s is null) break;
-                int i = Settings.Servers.IndexOf(s), j = i + m["dir"]!.GetValue<int>();
+                int i = Settings.Servers.IndexOf(s), j = i + (m?["dir"]?.GetValue<int>() ?? 0);
                 if (j < 0 || j >= Settings.Servers.Count) break;
                 (Settings.Servers[i], Settings.Servers[j]) = (Settings.Servers[j], Settings.Servers[i]);
                 Settings.Save();
@@ -369,15 +404,19 @@ public sealed class TrayApp : ApplicationContext
                 break;
             }
             case "copy":
-                Clipboard.SetText(S("link"));
-                f.Toast("Ссылка скопирована. Не пересылайте её чужим — это как пароль.");
+                try { WinForms.Clipboard.SetText(S("link")); } catch { }
+                _window.Toast("Ссылка скопирована. Не пересылайте её чужим — это как пароль.");
                 break;
             case "subRefresh":
             {
                 var sub = Settings.Subs.FirstOrDefault(x => x.Id == S("id"));
                 if (sub is null) break;
-                f.Toast("Обновляю подписку…");
-                _ = Task.Run(async () => { var r = await Subscriptions.RefreshOne(Settings, sub); f.BeginInvoke(() => { f.Toast(r); f.Push(); }); });
+                _window.Toast("Обновляю подписку…");
+                _ = Task.Run(async () =>
+                {
+                    var r = await Subscriptions.RefreshOne(Settings, sub);
+                    Dispatcher.UIThread.Post(() => { _window.Toast(r); _window.Push(StateForUi()); });
+                });
                 break;
             }
             case "subRename":
@@ -396,34 +435,34 @@ public sealed class TrayApp : ApplicationContext
                 Settings.Save();
                 break;
             }
-            case "blockIpv6": Settings.BlockIpv6 = !Settings.BlockIpv6; Settings.Save(); f.Toast(Settings.BlockIpv6 ? "Блокировка IPv6 включена" : "Блокировка IPv6 выключена"); Vpn.Reconnect(); break;
-            case "killSwitch": Settings.KillSwitch = !Settings.KillSwitch; Settings.Save(); f.Toast(Settings.KillSwitch ? "Kill Switch включён" : "Kill Switch выключен"); Vpn.Reconnect(); break;
+            case "blockIpv6": Settings.BlockIpv6 = !Settings.BlockIpv6; Settings.Save(); _window.Toast(Settings.BlockIpv6 ? "Блокировка IPv6 включена" : "Блокировка IPv6 выключена"); Vpn.Reconnect(); break;
+            case "killSwitch": Settings.KillSwitch = !Settings.KillSwitch; Settings.Save(); _window.Toast(Settings.KillSwitch ? "Kill Switch включён" : "Kill Switch выключен"); Vpn.Reconnect(); break;
             case "updateGeo":
             {
-                if (BuildConfig.IsPersonal) { f.Toast("Базы обновляются через «Проверить обновления»"); break; }
-                f.Toast("Проверяю базы маршрутизации…");
+                if (BuildConfig.IsPersonal) { _window.Toast("Базы обновляются через «Проверить обновления»"); break; }
+                _window.Toast("Проверяю базы маршрутизации…");
                 _ = Task.Run(async () =>
                 {
                     try
                     {
                         var (updated, msg) = await GeoUpdater.UpdateAsync(Settings, VpnService.CoreDir);
-                        f.BeginInvoke(() =>
+                        Dispatcher.UIThread.Post(() =>
                         {
-                            f.Toast(msg);
+                            _window.Toast(msg);
                             if (updated && Vpn.State == VpnState.On) Vpn.Reconnect();
-                            f.Push();
+                            _window.Push(StateForUi());
                         });
                     }
                     catch (Exception ex)
                     {
-                        f.BeginInvoke(() => { f.Toast("Ошибка обновления баз: " + ex.Message); f.Push(); });
+                        Dispatcher.UIThread.Post(() => { _window.Toast("Ошибка обновления баз: " + ex.Message); _window.Push(StateForUi()); });
                     }
                 });
                 break;
             }
-            case "autostart": try { Autostart.Set(!Autostart.IsOn()); } catch (Exception ex) { f.Toast(ex.Message); } break;
-            case "theme": Settings.Theme = Settings.Theme == "auto" ? "dark" : Settings.Theme == "dark" ? "light" : "auto"; Settings.Save(); f.ApplyTheme(); break;
-            case "setTheme": Settings.Theme = S("v"); Settings.Save(); f.ApplyTheme(); break;
+            case "autostart": try { Autostart.Set(!Autostart.IsOn()); } catch (Exception ex) { _window.Toast(ex.Message); } break;
+            case "theme": Settings.Theme = Settings.Theme == "auto" ? "dark" : Settings.Theme == "dark" ? "light" : "auto"; Settings.Save(); _window.ApplyTheme(); return;
+            case "setTheme": Settings.Theme = S("v"); Settings.Save(); _window.ApplyTheme(); return;
             case "getLog":
             {
                 string text;
@@ -435,14 +474,14 @@ public sealed class TrayApp : ApplicationContext
                     text = all.Length > 20000 ? all[^20000..] : all;
                 }
                 catch { text = ""; }
-                f.SendJson(new { log = text });
+                _window.SetLog(text);
                 return;
             }
             case "log": Open(VpnService.LogPath); break;
             case "folder": Open(AppSettings.Dir); break;
             case "quit": Quit(); return;
         }
-        f.Push();
+        PushUi();
     }
 
     public void Toggle()
@@ -469,29 +508,36 @@ public sealed class TrayApp : ApplicationContext
         Vpn.Reconnect();
     }
 
-    void ImportFile(MainForm f)
+    async Task ImportFileAsync()
     {
-        using var dlg = new OpenFileDialog
+        var files = await _window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Импорт конфигурации VPN",
-            Filter = "Конфиги VPN (*.yaml;*.yml;*.json;*.txt)|*.yaml;*.yml;*.json;*.txt|Все файлы (*.*)|*.*",
-            CheckFileExists = true,
-        };
-        if (dlg.ShowDialog(f) != DialogResult.OK) return;
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Конфиги VPN") { Patterns = ["*.yaml", "*.yml", "*.json", "*.txt"] },
+                FilePickerFileTypes.All,
+            ],
+        });
+        if (files.Count == 0) return;
         try
         {
-            var fi = new FileInfo(dlg.FileName);
-            if (fi.Length > 1024 * 1024) { f.Toast("Файл слишком большой (максимум 1 МБ)"); return; }
-            var text = File.ReadAllText(dlg.FileName, System.Text.Encoding.UTF8);
-            AddText(text, f);
+            var localPath = files[0].TryGetLocalPath();
+            if (string.IsNullOrEmpty(localPath)) { _window.Toast("Не удалось открыть выбранный файл"); return; }
+            var fi = new FileInfo(localPath);
+            if (fi.Length > 1024 * 1024) { _window.Toast("Файл слишком большой (максимум 1 МБ)"); return; }
+            var text = await File.ReadAllTextAsync(localPath, System.Text.Encoding.UTF8);
+            AddText(text);
+            PushUi();
         }
-        catch (Exception ex) { f.Toast("Не удалось прочитать файл: " + ex.Message); }
+        catch (Exception ex) { _window.Toast("Не удалось прочитать файл: " + ex.Message); }
     }
 
     void Ping(List<string> links, string group)
     {
-        if (_pinging is not null) { _form.Toast("Уже проверяю…"); return; }
-        if (links.Count == 0) { _form.Toast("Сначала добавьте сервер"); return; }
+        if (_pinging is not null) { _window.Toast("Уже проверяю…"); return; }
+        if (links.Count == 0) { _window.Toast("Сначала добавьте сервер"); return; }
         _pinging = group;
         _ = Task.Run(async () =>
         {
@@ -499,8 +545,7 @@ public sealed class TrayApp : ApplicationContext
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (var kv in r) { Settings.Pings[kv.Key] = kv.Value; Settings.PingAt[kv.Key] = now; }
             Settings.Save();
-            // Итог показывается в строке каждой группы — рядом с кнопкой проверки
-            _form.BeginInvoke(() =>
+            Dispatcher.UIThread.Post(() =>
             {
                 _pinging = null;
                 if (Settings.IsAuto && Vpn.State == VpnState.On)
@@ -509,10 +554,10 @@ public sealed class TrayApp : ApplicationContext
                     if (!nextTop.SequenceEqual(Vpn.ActiveAutoLinks, StringComparer.Ordinal))
                         Vpn.Reconnect();
                 }
-                _form.Push();
+                _window.Push(StateForUi());
             });
         });
-        _form.Push();
+        PushUi();
     }
 
     void Check()
@@ -524,53 +569,52 @@ public sealed class TrayApp : ApplicationContext
     void Speed()
     {
         if (_speeding) return;
-        _speeding = true; _down = _up = -1; _speedLine = "";
+        _speeding = true; _down = _up = -1; _speedLine = ""; _speedAt = "";
         SetLine("Меряю скорость… (до 20 секунд)", "");
         _ = Task.Run(async () =>
         {
             var (d, u) = await Probe.Speed();
-            _form.BeginInvoke(() =>
+            Dispatcher.UIThread.Post(() =>
             {
                 _speeding = false; _down = d; _up = u;
-                // Ошибка теста скорости — не отключение VPN
                 if (d < 0 && u < 0) SetLine("Скорость измерить не удалось. Подключение при этом не разорвано", "err");
-                else { _speedLine = $"Измерено в {DateTime.Now:HH:mm} · {Vpn.ServerName}"; SetLine("", ""); }
+                else { _speedAt = DateTime.Now.ToString("HH:mm"); _speedLine = $"Измерено в {_speedAt} · {Vpn.ServerName}"; SetLine("", ""); }
             });
         });
-        _form.Push();
+        PushUi();
     }
 
-    void SetLine(string text, string kind) { _line = text; _lineKind = kind; _form.Push(); }
+    void SetLine(string text, string kind) { _line = text; _lineKind = kind; PushUi(); }
 
-    void AddText(string text, MainForm f)
+    void AddText(string text)
     {
         text = text.Trim();
-        if (Subscriptions.LooksLikeSub(text)) { AddSub(text, f); return; }
+        if (Subscriptions.LooksLikeSub(text)) { AddSub(text); return; }
         var links = Link.ParseAll(text);
         if (links.Count == 0) links = ClashParser.Parse(text);
         if (links.Count == 0) try { links = Link.ParseAll(Link.B64(text)); } catch { }
-        if (links.Count == 0) { f.Toast("В буфере нет ссылки на сервер или подписку"); return; }
+        if (links.Count == 0) { _window.Toast("В буфере нет ссылки на сервер или подписку"); return; }
         var first = Settings.Current() is null;
         Server? last = null; bool added = false;
         foreach (var l in links) { var (s, a) = Settings.AddServer(l); last = s; added |= a; }
         if (first && last is not null) Settings.Selected = Settings.Servers[0].Link;
         Settings.Save();
-        f.Toast(links.Count > 1 ? $"Добавлено серверов: {links.Count}" : (added ? "Сервер добавлен: " : "Сервер обновлён: ") + last!.Name);
+        _window.Toast(links.Count > 1 ? $"Добавлено серверов: {links.Count}" : (added ? "Сервер добавлен: " : "Сервер обновлён: ") + last!.Name);
         if (Settings.Current() == last && !added) Vpn.Reconnect();
-        f.Push();
+        PushUi();
     }
 
-    void AddSub(string url, MainForm f)
+    void AddSub(string url)
     {
-        f.Toast("Загружаю подписку…");
+        _window.Toast("Загружаю подписку…");
         _ = Task.Run(async () =>
         {
             var r = await Subscriptions.Add(Settings, url);
-            f.BeginInvoke(() => { f.Toast(r); f.Push(); });
+            Dispatcher.UIThread.Post(() => { _window.Toast(r); _window.Push(StateForUi()); });
         });
     }
 
-    // ==================== Состояние для страницы ====================
+    // ==================== Состояние для UI ====================
 
     static (string flag, string name) SplitFlag(string name)
     {
@@ -585,7 +629,6 @@ public sealed class TrayApp : ApplicationContext
 
     static string Short(string name, string desc)
     {
-        // «Стокгольм #1 | Vless» — протокол и так написан строкой ниже
         var bar = name.LastIndexOf('|');
         return bar > 0 && desc.StartsWith(name[(bar + 1)..].Trim(), StringComparison.OrdinalIgnoreCase) ? name[..bar].Trim() : name;
     }
@@ -603,7 +646,6 @@ public sealed class TrayApp : ApplicationContext
         return m < 1 ? "только что" : m < 60 ? $"{(int)m} мин назад" : m < 48 * 60 ? $"{(int)(m / 60)} ч назад" : $"{(int)(m / 1440)} дн назад";
     }
 
-    /// <summary>Итог проверки задержки группы: короткая строка + подробности (самый быстрый, когда меряли).</summary>
     (string? text, string? more) PingSummary(List<Server> list)
     {
         int known = 0, ok = 0; long best = long.MaxValue; string bestName = "";
@@ -623,46 +665,51 @@ public sealed class TrayApp : ApplicationContext
             $"Быстрее всех ответил: {bestName} ({best} мс). {when} Малая задержка не гарантирует, что сервер работает — проверьте связь после подключения.");
     }
 
-    object Group(string id, string title, string subline, bool isSub, List<Server> list, long updated)
+    UiGroup Group(string id, string title, string subline, bool isSub, List<Server> list, long updated)
     {
         var cur = Settings.Current();
         var col = Settings.Collapsed(id);
         var selHere = cur is not null && list.Contains(cur);
         var (pingInfo, pingMore) = PingSummary(list);
-        return new
+        var servers = list.Select(s =>
         {
-            id, title, subline, isSub, collapsed = col, updated = Ago(updated),
-            selected = selHere ? cur!.Name : null,
-            pingInfo, pingMore,
-            pinging = _pinging == id || _pinging == "all",
-            all = list.Select(s =>
-            {
-                var desc = Desc(s.Link);
-                var (flag, name) = SplitFlag(s.Name);
-                return (object)new
-                {
-                    link = s.Link, flag, name = Short(name.Length > 0 ? name : "Сервер", desc), fullName = s.Name, desc,
-                    ms = Settings.Pings.TryGetValue(s.Link, out var v) ? v : (long?)null,
-                    // сколько минут назад меряли (старые замеры показываем приглушённо)
-                    age = Settings.PingAt.TryGetValue(s.Link, out var at) ? (long?)((DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at) / 60000) : null,
-                    sel = !Settings.IsAuto && s == cur,
-                    connected = Vpn.State == VpnState.On && !Vpn.IsAutoConnected && s.Link == Vpn.ConnectedLink,
-                };
-            }).ToList(),
-        };
+            var desc = Desc(s.Link);
+            var (flag, name) = SplitFlag(s.Name);
+            return new UiServer(
+                Link: s.Link,
+                Flag: flag,
+                Name: Short(name.Length > 0 ? name : "Сервер", desc),
+                FullName: s.Name,
+                Desc: desc,
+                Ms: Settings.Pings.TryGetValue(s.Link, out var v) ? v : null,
+                Age: Settings.PingAt.TryGetValue(s.Link, out var at) ? (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at) / 60000 : null,
+                Sel: !Settings.IsAuto && s == cur,
+                Connected: Vpn.State == VpnState.On && !Vpn.IsAutoConnected && s.Link == Vpn.ConnectedLink);
+        }).ToList();
+
+        return new UiGroup(
+            Id: id,
+            Title: title,
+            Subline: subline,
+            IsSub: isSub,
+            Collapsed: col,
+            Updated: Ago(updated),
+            Selected: selHere ? cur!.Name : null,
+            PingInfo: pingInfo,
+            PingMore: pingMore,
+            Pinging: _pinging == id || _pinging == "all",
+            All: servers);
     }
 
-    /// <summary>Лёгкое обновление раз в секунду: время в сети и трафик.</summary>
-    public object TickForUi()
+    public UiTick TickForUi()
     {
         var since = Vpn.Since;
         var up = since is null ? "" : (DateTime.Now - since.Value) is var t && t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes:00}:{t.Seconds:00}";
         var (rx, tx) = Vpn.Traffic();
         var has = Vpn.State == VpnState.On && Vpn.TestSocksPort == 0;
-        return new { uptime = up, rx = has ? Fmt.Bytes(rx) : "", tx = has ? Fmt.Bytes(tx) : "" };
+        return new UiTick(up, has ? Fmt.Bytes(rx) : "", has ? Fmt.Bytes(tx) : "");
     }
 
-    /// <summary>Подписи «VLESS · XHTTP · Reality» — считаем один раз на ссылку.</summary>
     static readonly Dictionary<string, string> _desc = new();
     static string Desc(string link)
     {
@@ -675,9 +722,9 @@ public sealed class TrayApp : ApplicationContext
         }
     }
 
-    public object StateForUi()
+    public UiState StateForUi()
     {
-        var groups = new List<object>();
+        var groups = new List<UiGroup>();
         foreach (var g in Settings.Order())
         {
             if (g == "own") groups.Add(Group("own", "DanyaVPN", Plural(Settings.Servers.Count, "сервер", "сервера", "серверов"), false, Settings.Servers, 0));
@@ -686,7 +733,6 @@ public sealed class TrayApp : ApplicationContext
                 string title = sb.Name, extra = "";
                 var bar = title.IndexOf('|');
                 if (bar > 0) { extra = title[(bar + 1)..].Trim(); title = title[..bar].Trim(); }
-                // Старые сохранённые данные: «до … · 2,9 ТБ» — дописываем, что это остаток
                 var info = string.Join(" · ", sb.Info.Split(" · ", StringSplitOptions.RemoveEmptyEntries)
                     .Select(p => p.EndsWith("Б") && char.IsDigit(p[0]) ? "осталось " + p : p));
                 var line = Plural(sb.Servers.Count, "сервер", "сервера", "серверов") + (info.Length > 0 ? " · " + info : extra.Length > 0 ? " · " + extra : "");
@@ -694,51 +740,54 @@ public sealed class TrayApp : ApplicationContext
             }
         }
         var cur = Settings.Current();
-        object? current = null;
-        if (cur is not null) { var (fl, nm) = SplitFlag(cur.Name); var d = Desc(cur.Link); current = new { flag = fl, name = Short(nm.Length > 0 ? nm : "Сервер", d), desc = d }; }
+        UiCurrentServer? current = null;
+        if (cur is not null)
+        {
+            var (fl, nm) = SplitFlag(cur.Name);
+            var d = Desc(cur.Link);
+            current = new UiCurrentServer(fl, Short(nm.Length > 0 ? nm : "Сервер", d), d);
+        }
         var tick = TickForUi();
         var topCandidates = Settings.TopAutoCandidates(3).Select(s =>
         {
             var (fl, nm) = SplitFlag(s.Name);
             var d = Desc(s.Link);
-            return (object)new
-            {
-                link = s.Link,
-                flag = fl,
-                name = Short(nm.Length > 0 ? nm : "Сервер", d),
-                ms = Settings.Pings.TryGetValue(s.Link, out var v) ? v : (long?)null,
-            };
+            return new UiAutoCandidate(s.Link, fl, Short(nm.Length > 0 ? nm : "Сервер", d), Settings.Pings.TryGetValue(s.Link, out var v) ? v : null);
         }).ToList();
-        return new
-        {
-            isPersonal = BuildConfig.IsPersonal,
-            dark = IsDark(), state = Vpn.State.ToString(), message = Vpn.Message,
-            server = Vpn.State == VpnState.On ? Vpn.ServerName : cur?.Name ?? "",
-            current, pingingAll = _pinging == "all",
-            auto = new
-            {
-                available = Settings.AllServers().Count() >= 2,
-                selected = Settings.IsAuto,
-                connected = Vpn.State == VpnState.On && Vpn.IsAutoConnected,
-                top = topCandidates,
-            },
-            uptime = ((dynamic)tick).uptime, rx = ((dynamic)tick).rx, tx = ((dynamic)tick).tx, test = Vpn.TestSocksPort > 0, testPort = Vpn.TestSocksPort,
-            health = new { title = Vpn.HealthTitle, state = Vpn.Health.ToString(), detail = Vpn.HealthDetail,
-                at = Vpn.CheckedAt?.ToString("HH:mm") ?? "" },
-            check = new { ms = Vpn.CheckMs, down = _down, up = _up, speeding = _speeding, line = _line,
-                kind = _lineKind, speedLine = _speedLine, at = Vpn.CheckedAt?.ToString("HH:mm") ?? "" },
-            groups,
-            updates = new { auto = Settings.AutoUpdates, busy = _updating, available = HasUpdate, text = _updateText, version = _pending?.Release.Version ?? _pendingPublic?.Version ?? "" },
-            geo = new
-            {
-                activeSource = GeoAssets.ActiveSource(VpnService.CoreDir),
-                updated = Ago(Settings.GeoUpdatedAt),
-            },
-            mode = Settings.Mode,
-            modes = AppSettings.Modes.Select(x => new { key = x.Key, title = x.Title }),
-            blockIpv6 = Settings.BlockIpv6, killSwitch = Settings.KillSwitch, autostart = Autostart.IsOn(), theme = Settings.Theme,
-            version = Application.ProductVersion.Split('+')[0], xray = XrayVersion(),
-        };
+
+        var rawServer = Vpn.State == VpnState.On ? Vpn.ServerName : cur?.Name ?? "";
+        var (srvFlag, srvLabel) = SplitFlag(rawServer);
+        if (string.IsNullOrWhiteSpace(srvLabel)) srvLabel = rawServer;
+
+        return new UiState(
+            IsPersonal: BuildConfig.IsPersonal,
+            Dark: IsDark(),
+            State: Vpn.State.ToString(),
+            Message: Vpn.Message,
+            Server: rawServer,
+            ServerFlag: srvFlag,
+            ServerLabel: srvLabel,
+            Current: current,
+            PingingAll: _pinging == "all",
+            Auto: new UiAutoState(Settings.AllServers().Count() >= 2, Settings.IsAuto, Vpn.State == VpnState.On && Vpn.IsAutoConnected, topCandidates),
+            Uptime: tick.Uptime,
+            Rx: tick.Rx,
+            Tx: tick.Tx,
+            Test: Vpn.TestSocksPort > 0,
+            TestPort: Vpn.TestSocksPort,
+            Health: new UiHealth(Vpn.HealthTitle, Vpn.Health.ToString(), Vpn.HealthDetail, Vpn.CheckedAt?.ToString("HH:mm") ?? ""),
+            Check: new UiCheck(Vpn.CheckMs, _down, _up, _speeding, _line, _lineKind, _speedLine, _speedAt, Vpn.CheckedAt?.ToString("HH:mm") ?? ""),
+            Groups: groups,
+            Updates: new UiUpdates(Settings.AutoUpdates, _updating, HasUpdate, _updateText, _pending?.Release.Version ?? _pendingPublic?.Version ?? ""),
+            Geo: new UiGeo(GeoAssets.ActiveSource(VpnService.CoreDir), Ago(Settings.GeoUpdatedAt)),
+            Mode: Settings.Mode,
+            Modes: AppSettings.Modes.Select(x => new UiModeOption(x.Key, x.Title)).ToList(),
+            BlockIpv6: Settings.BlockIpv6,
+            KillSwitch: Settings.KillSwitch,
+            Autostart: Autostart.IsOn(),
+            Theme: Settings.Theme,
+            Version: Program.AppVersion,
+            Xray: XrayVersion());
     }
 
     static string? _xrayVer;
@@ -758,31 +807,31 @@ public sealed class TrayApp : ApplicationContext
 
     // ==================== Трей ====================
 
-    public void ShowWindow() => _form.BringToFrontReliably();
+    public void ShowWindow() => _window.BringToFrontReliably();
 
-    void BuildTrayMenu(ContextMenuStrip m)
+    void BuildTrayMenu(WinForms.ContextMenuStrip m)
     {
         m.Items.Clear();
-        m.Items.Add(new ToolStripMenuItem(Vpn.State switch
+        m.Items.Add(new WinForms.ToolStripMenuItem(Vpn.State switch
         {
             VpnState.On => Vpn.HealthTitle + " · " + Vpn.ServerName,
             VpnState.Connecting => "● Подключаюсь…",
             VpnState.Error => "● Ошибка",
             _ => "○ Отключено",
         }) { Enabled = false });
-        m.Items.Add(new ToolStripSeparator());
-        m.Items.Add(Vpn.State is VpnState.On or VpnState.Connecting ? "Выключить VPN" : "Включить VPN", null, (_, _) => { Toggle(); _form.Push(); });
-        var routes = new ToolStripMenuItem("Маршрут");
+        m.Items.Add(new WinForms.ToolStripSeparator());
+        m.Items.Add(Vpn.State is VpnState.On or VpnState.Connecting ? "Выключить VPN" : "Включить VPN", null, (_, _) => Dispatcher.UIThread.Post(() => { Toggle(); PushUi(); }));
+        var routes = new WinForms.ToolStripMenuItem("Маршрут");
         foreach (var (key, title, _) in AppSettings.Modes)
-            routes.DropDownItems.Add(new ToolStripMenuItem(title, null, (_, _) => { Settings.Mode = key; Settings.Save(); Vpn.Reconnect(); }) { Checked = Settings.Mode == key });
+            routes.DropDownItems.Add(new WinForms.ToolStripMenuItem(title, null, (_, _) => Dispatcher.UIThread.Post(() => { Settings.Mode = key; Settings.Save(); Vpn.Reconnect(); })) { Checked = Settings.Mode == key });
         m.Items.Add(routes);
-        m.Items.Add("Открыть окно", null, (_, _) => ShowWindow());
+        m.Items.Add("Открыть окно", null, (_, _) => Dispatcher.UIThread.Post(ShowWindow));
         if (HasUpdate)
-            m.Items.Add($"Обновить сейчас ({_pending?.Description ?? ("DanyaVPN " + _pendingPublic!.Version)})", null, (_, _) => { Balloon("Загружаю обновление…"); _ = Update(true); });
+            m.Items.Add($"Обновить сейчас ({_pending?.Description ?? ("DanyaVPN " + _pendingPublic!.Version)})", null, (_, _) => Dispatcher.UIThread.Post(() => { Balloon("Загружаю обновление…"); _ = Update(true); }));
         else
-            m.Items.Add("Проверить обновления", null, (_, _) => _ = Update(false, notifyResult: true));
-        m.Items.Add(new ToolStripSeparator());
-        m.Items.Add("Выход", null, (_, _) => Quit());
+            m.Items.Add("Проверить обновления", null, (_, _) => Dispatcher.UIThread.Post(() => _ = Update(false, notifyResult: true)));
+        m.Items.Add(new WinForms.ToolStripSeparator());
+        m.Items.Add("Выход", null, (_, _) => Dispatcher.UIThread.Post(Quit));
     }
 
     static void Open(string path)
@@ -792,16 +841,21 @@ public sealed class TrayApp : ApplicationContext
 
     void Quit()
     {
+        if (_quitting) return;
         _quitting = true;
+        _testTimer?.Stop();
         Vpn.Stop();
         _tray.Visible = false;
         _tray.Dispose();
-        ExitThread();
+        _window.ShutdownCleanly();
+        _desktop.Shutdown();
     }
 
-    protected override void Dispose(bool disposing)
+    public void Dispose()
     {
-        if (disposing) { Vpn.Dispose(); _tray.Dispose(); _form.Dispose(); }
-        base.Dispose(disposing);
+        _testTimer?.Stop();
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemThemeChanged;
+        Vpn.Dispose();
+        _tray.Dispose();
     }
 }

@@ -11,9 +11,18 @@ internal static class WindowsUpdate
     static string Key => BuildConfig.WindowsOtaKey;
     static string Channel => BuildConfig.WindowsOtaChannel;
     static readonly string[] AppFiles = ["DanyaVPN.exe","DanyaVPN.dll","DanyaVPN.deps.json","DanyaVPN.runtimeconfig.json",
-        "wwwroot/index.html","profiles/happ-mode-A-full.json","profiles/happ-mode-B-ai.json","profiles/happ-mode-C-noru.json"];
+        "profiles/happ-mode-A-full.json","profiles/happ-mode-B-ai.json","profiles/happ-mode-C-noru.json","profiles/routing-overlay.json"];
+    static readonly HashSet<string> ExtraAppDlls = new(StringComparer.Ordinal) {
+        "SkiaSharp.dll", "HarfBuzzSharp.dll", "MicroCom.Runtime.dll", "Tmds.DBus.Protocol.dll",
+        "System.IO.Pipelines.dll", "av_libglesv2.dll", "libSkiaSharp.dll", "libHarfBuzzSharp.dll"
+    };
     static readonly string[] CoreFiles = ["core/xray.exe","core/xray.version"];
     static readonly string[] GeoFiles = ["geoip.dat","geosite.dat"];
+    static bool IsAllowedAppFile(string name) =>
+        AppFiles.Contains(name)
+        || ExtraAppDlls.Contains(name)
+        || Regex.IsMatch(name, @"\AAvalonia(\.[A-Za-z0-9]+)*\.dll\z")
+        || (!name.Contains("..", StringComparison.Ordinal) && Regex.IsMatch(name, @"\Aruntimes/win-x64/native/[A-Za-z0-9_.-]+\.dll\z"));
     internal record Envelope(string Data, string Signature);
     internal record Asset(string Hash, int Size);
     internal record Release(string Version, long Serial, string Core, string Geo, Dictionary<string,Asset> Normal,
@@ -21,7 +30,7 @@ internal static class WindowsUpdate
     internal record Plan(byte[] Manifest, Release Release, Dictionary<string,Asset> Changes)
     {
         public string Description => string.Join(" · ", new[] {
-            Changes.Keys.Any(AppFiles.Contains) ? "DanyaVPN " + Release.Version : null,
+            Changes.Keys.Any(IsAllowedAppFile) ? "DanyaVPN " + Release.Version : null,
             Changes.Keys.Any(CoreFiles.Contains) ? "Xray " + Release.Core : null,
             Changes.Keys.Any(GeoFiles.Contains) ? "Базы " + Release.Geo : null
         }.Where(x => x != null)) + $"  ({Changes.Values.Sum(a=>a.Size)/1048576d:0.##} МБ)";
@@ -184,14 +193,19 @@ internal static class WindowsUpdate
 
     static string Hash(string path)
     {
+        if (!File.Exists(path)) return "";
         using var s = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(s));
     }
     static string Target(string root, string name)
     {
-        string path = GeoFiles.Contains(name) ? Path.Combine(GeoAssets.Resolve(Path.Combine(root,"core")),name) : Path.Combine(root,name);
-        for (string? p = path; p != null && !p.Equals(root,StringComparison.OrdinalIgnoreCase); p = Path.GetDirectoryName(p))
-            if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException();
+        string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        bool isGeo = GeoFiles.Contains(name);
+        string path = Path.GetFullPath(isGeo ? Path.Combine(GeoAssets.Resolve(Path.Combine(rootFull,"core")),name) : Path.Combine(rootFull,name));
+        if (!isGeo && !path.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException();
+        for (string? p = path; p != null && !p.Equals(rootFull,StringComparison.OrdinalIgnoreCase); p = Path.GetDirectoryName(p))
+            if (Path.Exists(p) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException();
         return path;
     }
     internal static Plan Verify(string root, byte[] raw)
@@ -209,12 +223,21 @@ internal static class WindowsUpdate
         if (version < current || r.Serial < 1 || (File.Exists(receipt) && r.Serial < long.Parse(File.ReadAllText(receipt))))
             throw new InvalidDataException("Старая версия");
         var app = File.Exists(Path.Combine(root,"coreclr.dll")) ? r.Portable : r.Normal;
+        foreach (var req in AppFiles)
+            if (!app.ContainsKey(req)) throw new InvalidDataException();
         var changes = new Dictionary<string,Asset>();
+        foreach (var (name, a) in app)
+        {
+            if (!IsAllowedAppFile(name)) throw new InvalidDataException();
+            if (!Regex.IsMatch(a.Hash,@"\A[A-F0-9]{64}\z") || a.Size is <= 0 or > 134217728) throw new InvalidDataException();
+            var path = Target(root,name);
+            if (Hash(path) != a.Hash) changes.Add(name,a);
+        }
         var core = Version.Parse(File.ReadAllText(Path.Combine(root,"core/xray.version")).Trim().TrimStart('v'));
         bool olderCore = Version.Parse(r.Core.TrimStart('v')) < core;
-        foreach (var name in AppFiles.Concat(CoreFiles).Concat(GeoFiles))
+        foreach (var name in CoreFiles.Concat(GeoFiles))
         {
-            var a = (AppFiles.Contains(name) ? app : r.Shared)[name];
+            var a = r.Shared[name];
             if (!Regex.IsMatch(a.Hash,@"\A[A-F0-9]{64}\z") || a.Size is <= 0 or > 134217728) throw new InvalidDataException();
             if (olderCore && CoreFiles.Contains(name)) continue;
             var path = Target(root,name);
@@ -226,7 +249,7 @@ internal static class WindowsUpdate
     internal static async Task<Plan> Check()
     {
         using var client = Client();
-        client.MaxResponseContentBufferSize = 65536;
+        client.MaxResponseContentBufferSize = 262144;
         byte[] raw = await client.GetByteArrayAsync("version.json").ConfigureAwait(false);
         return Verify(AppSettings.Dir,raw);
     }
@@ -249,10 +272,9 @@ internal static class WindowsUpdate
         // Локальная копия установленной программы заменяет файлы после выхода клиента.
         string worker = Directory.CreateDirectory(Path.Combine(stage,"worker")).FullName;
         foreach(var name in AppFiles.Take(4)) File.Copy(Path.Combine(root,name),Path.Combine(worker,name));
-        if(File.Exists(Path.Combine(root,"coreclr.dll")))
-            foreach(var path in Directory.EnumerateFiles(root,"*.dll"))
-                if(!Path.GetFileName(path).Equals("DanyaVPN.dll",StringComparison.OrdinalIgnoreCase))
-                    File.Copy(path,Path.Combine(worker,Path.GetFileName(path)));
+        foreach(var path in Directory.EnumerateFiles(root,"*.dll"))
+            if(!Path.GetFileName(path).Equals("DanyaVPN.dll",StringComparison.OrdinalIgnoreCase))
+                File.Copy(path,Path.Combine(worker,Path.GetFileName(path)));
         return worker;
     }
 
@@ -266,7 +288,7 @@ internal static class WindowsUpdate
 
     internal static void ReplaceFiles(string root,string stage,Plan plan,Action restart)
     {
-        var backups = new Stack<(string path,string backup)>();
+        var backups = new Stack<(string path,string? backup)>();
         foreach(var a in plan.Changes.Values)
             if(Hash(Path.Combine(stage,a.Hash+".bin")) != a.Hash) throw new CryptographicException();
         try
@@ -274,17 +296,37 @@ internal static class WindowsUpdate
             foreach(var (name,a) in plan.Changes)
             {
                 var path=Target(root,name);
-                var backup=Path.Combine(stage,"backup",name);
-                Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
-                File.Replace(Path.Combine(stage,a.Hash+".bin"),path,backup);
-                backups.Push((path,backup));
+                var parent=Path.GetDirectoryName(path);
+                if(!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                var tmp=Path.Combine(stage,"tmp-"+Guid.NewGuid().ToString("N"));
+                File.Copy(Path.Combine(stage,a.Hash+".bin"),tmp,true);
+                if(File.Exists(path))
+                {
+                    var backup=Path.Combine(stage,"backup",name);
+                    Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+                    File.Replace(tmp,path,backup);
+                    backups.Push((path,backup));
+                }
+                else
+                {
+                    File.Move(tmp,path);
+                    backups.Push((path,null));
+                }
                 if(Hash(path)!=a.Hash) throw new CryptographicException();
             }
             restart();
         }
         catch
         {
-            foreach(var (path,backup) in backups) File.Replace(backup,path,null);
+            foreach(var (path,backup) in backups)
+            {
+                try
+                {
+                    if(backup!=null) File.Replace(backup,path,null);
+                    else if(File.Exists(path)) File.Delete(path);
+                }
+                catch {}
+            }
             throw;
         }
     }
@@ -336,7 +378,7 @@ internal static class WindowsUpdate
         catch(Exception ex)
         {
             Run(root,"--autostart");
-            MessageBox.Show($"Обновление не завершено ({ex.GetType().Name}). Проверьте версию в настройках.","DanyaVPN");
+            System.Windows.Forms.MessageBox.Show($"Обновление не завершено ({ex.GetType().Name}). Проверьте версию в настройках.","DanyaVPN");
             return 1;
         }
     }

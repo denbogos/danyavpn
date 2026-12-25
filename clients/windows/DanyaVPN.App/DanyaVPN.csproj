@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DanyaVPN</AssemblyName>
     <RootNamespace>DanyaVPN</RootNamespace>
-    <Version>2.3.0</Version>
+    <Version>2.4.1</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
@@ -31,7 +31,15 @@
   </Target>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.5" />
   </ItemGroup>
 
   <!-- Профили маршрутов (без секретов) кладём рядом с exe -->
@@ -40,9 +48,9 @@
     <None Include="..\..\common\routing-overlay.json" Link="profiles\routing-overlay.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- Интерфейс (HTML/CSS/JS, шрифты Manrope — OFL, Twemoji Country Flags — CC-BY 4.0) -->
+  <!-- Встроенные ресурсы интерфейса Avalonia (иконка приложения) -->
   <ItemGroup>
-    <None Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <AvaloniaResource Include="app.ico" />
   </ItemGroup>
 
 </Project>

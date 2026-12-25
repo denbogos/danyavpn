@@ -19,7 +19,6 @@ namespace DanyaVPN.Setup
         internal const string AppVersion = BuildInfo.AppVersion;
         internal const string TaskName = "DanyaVPN";
         internal const string UninstallKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DanyaVPN";
-        internal const string WebView2ClientGuid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
@@ -51,29 +50,6 @@ namespace DanyaVPN.Setup
         private static int Main(string[] args)
         {
             Options opts = Options.Parse(args);
-
-            if (!string.IsNullOrEmpty(opts.TestWebViewExtractPath))
-            {
-                try
-                {
-                    OverlayInfo ov = OverlayReader.ReadSelf();
-                    if (ov == null || ov.WebViewLength <= 0)
-                    {
-                        Console.Error.WriteLine("Встроенный WebView2 не найден в установщике.");
-                        return 1;
-                    }
-                    string parent = Path.GetDirectoryName(Path.GetFullPath(opts.TestWebViewExtractPath));
-                    if (!string.IsNullOrEmpty(parent))
-                        Directory.CreateDirectory(parent);
-                    OverlayReader.ExtractWebView(ov, opts.TestWebViewExtractPath);
-                    return 0;
-                }
-                catch (Exception ex)
-                {
-                    try { Console.Error.WriteLine(ex.Message); } catch { }
-                    return 1;
-                }
-            }
 
             if (opts.Uninstall && opts.Silent)
             {
@@ -150,9 +126,7 @@ namespace DanyaVPN.Setup
         public bool NoTask;
         public bool NoShortcuts;
         public bool TestGui;
-        public bool SkipWebView;
         public string Link = "";
-        public string TestWebViewExtractPath = "";
 
         public static Options Parse(string[] args)
         {
@@ -169,7 +143,6 @@ namespace DanyaVPN.Setup
                     case "--no-task": o.NoTask = true; break;
                     case "--no-shortcuts": o.NoShortcuts = true; break;
                     case "--test-gui": o.TestGui = true; break;
-                    case "--skip-webview": o.SkipWebView = true; break;
                     case "--dir":
                         if (i + 1 < args.Length && !string.IsNullOrWhiteSpace(args[i + 1]))
                             o.Dir = Path.GetFullPath(args[++i]);
@@ -177,10 +150,6 @@ namespace DanyaVPN.Setup
                     case "--link":
                         if (i + 1 < args.Length && args[i + 1] != null)
                             o.Link = args[++i].Trim();
-                        break;
-                    case "--test-webview-extract":
-                        if (i + 1 < args.Length && !string.IsNullOrWhiteSpace(args[i + 1]))
-                            o.TestWebViewExtractPath = args[++i];
                         break;
                 }
             }
@@ -287,15 +256,6 @@ namespace DanyaVPN.Setup
                     throw new EndOfStreamException("Неожиданный конец файла при чтении встроенного архива.");
                 dst.Write(buf, 0, read);
                 remaining -= read;
-            }
-        }
-
-        public static void ExtractWebView(OverlayInfo info, string destPath)
-        {
-            using (FileStream src = new FileStream(info.ExePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (FileStream dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                CopyRange(src, info.WebViewOffset, info.WebViewLength, dst);
             }
         }
 
@@ -469,130 +429,52 @@ namespace DanyaVPN.Setup
             return sb.ToString();
         }
 
-        public static bool HasEvergreenWebView2Registry()
-        {
-            string[] paths = new string[]
-            {
-                @"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\" + Program.WebView2ClientGuid,
-                @"SOFTWARE\Microsoft\EdgeUpdate\Clients\" + Program.WebView2ClientGuid
-            };
-            RegistryKey[] roots = new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser };
-            for (int r = 0; r < roots.Length; r++)
-            {
-                for (int p = 0; p < paths.Length; p++)
-                {
-                    try
-                    {
-                        using (RegistryKey key = roots[r].OpenSubKey(paths[p]))
-                        {
-                            if (key != null)
-                            {
-                                string pv = key.GetValue("pv") as string;
-                                if (!string.IsNullOrWhiteSpace(pv) && pv != "0.0.0.0")
-                                    return true;
-                            }
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-            return false;
-        }
-
-        public static string FindSystemWebViewFolder()
-        {
-            string[] roots = new string[]
-            {
-                Environment.GetEnvironmentVariable("ProgramFiles(x86)"),
-                Environment.GetEnvironmentVariable("ProgramFiles")
-            };
-            string bestPath = null;
-            Version bestVer = new Version(0, 0);
-            for (int i = 0; i < roots.Length; i++)
-            {
-                string root = roots[i];
-                if (string.IsNullOrWhiteSpace(root)) continue;
-                string appDir = Path.Combine(root, "Microsoft", "EdgeWebView", "Application");
-                if (!Directory.Exists(appDir)) continue;
-                try
-                {
-                    string[] dirs = Directory.GetDirectories(appDir);
-                    for (int d = 0; d < dirs.Length; d++)
-                    {
-                        string dir = dirs[d];
-                        if (!File.Exists(Path.Combine(dir, "msedgewebview2.exe"))) continue;
-                        string name = Path.GetFileName(dir);
-                        Version v;
-                        if (!Version.TryParse(name, out v)) v = new Version(0, 0);
-                        if (bestPath == null || v > bestVer)
-                        {
-                            bestVer = v;
-                            bestPath = dir;
-                        }
-                    }
-                }
-                catch
-                {
-                }
-            }
-            return bestPath;
-        }
-
-        public static bool IsWebView2Ready()
-        {
-            return FindSystemWebViewFolder() != null && HasEvergreenWebView2Registry();
-        }
-
         private static void Report(Action<int, string> progress, int pct, string msg)
         {
             if (progress != null) progress(pct, msg);
         }
 
-        private static void InstallWebView2Offline(OverlayInfo overlay, Action<int, string> progress)
+        private static void TryDeleteEmptyDir(string dir)
         {
-            string tempExe = Path.Combine(Path.GetTempPath(), "DanyaVPN-WebView2-" + Guid.NewGuid().ToString("N") + ".exe");
             try
             {
-                Report(progress, 8, "Подготовка Microsoft Edge WebView2 Runtime (офлайн)…");
-                OverlayReader.ExtractWebView(overlay, tempExe);
-
-                Report(progress, 15, "Установка Microsoft Edge WebView2 Runtime (офлайн, 1–2 мин)…");
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = tempExe;
-                psi.Arguments = "/silent /install";
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
-
-                using (Process proc = Process.Start(psi))
-                {
-                    if (proc == null)
-                        throw new IOException("Не удалось запустить установщик WebView2 Runtime.");
-
-                    bool exited = proc.WaitForExit(5 * 60 * 1000);
-                    if (!exited)
-                    {
-                        try { proc.Kill(); } catch { }
-                        throw new TimeoutException("Превышено время ожидания установки WebView2 Runtime (5 мин).");
-                    }
-
-                    if (proc.ExitCode != 0 && !IsWebView2Ready())
-                    {
-                        throw new InvalidOperationException(
-                            string.Format("Установщик WebView2 завершился с кодом {0}.", proc.ExitCode));
-                    }
-                }
-
-                Report(progress, 35, "WebView2 Runtime готов.");
+                if (Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length == 0)
+                    Directory.Delete(dir, false);
             }
-            finally
+            catch
+            {
+            }
+        }
+
+        private static void CleanupLegacyWebView(string targetDir)
+        {
+            TryDeleteDir(Path.Combine(targetDir, "wwwroot"));
+            TryDeleteDir(Path.Combine(targetDir, "webview"));
+            TryDeleteFile(Path.Combine(targetDir, "WebView2Loader.dll"));
+            try
+            {
+                string[] legacyDlls = Directory.GetFiles(targetDir, "Microsoft.Web.WebView2.*.dll");
+                for (int i = 0; i < legacyDlls.Length; i++)
+                    TryDeleteFile(legacyDlls[i]);
+            }
+            catch
+            {
+            }
+
+            string runtimesDir = Path.Combine(targetDir, "runtimes");
+            if (Directory.Exists(runtimesDir))
             {
                 try
                 {
-                    if (File.Exists(tempExe))
-                        File.Delete(tempExe);
+                    string[] winDirs = Directory.GetDirectories(runtimesDir, "win-*");
+                    for (int i = 0; i < winDirs.Length; i++)
+                    {
+                        string nativeDir = Path.Combine(winDirs[i], "native");
+                        TryDeleteFile(Path.Combine(nativeDir, "WebView2Loader.dll"));
+                        TryDeleteEmptyDir(nativeDir);
+                        TryDeleteEmptyDir(winDirs[i]);
+                    }
+                    TryDeleteEmptyDir(runtimesDir);
                 }
                 catch
                 {
@@ -610,19 +492,14 @@ namespace DanyaVPN.Setup
             if (overlay == null)
                 throw new InvalidOperationException("Встроенный архив программы не найден (повреждён файл установщика).");
 
-            if (!opts.SkipWebView && !IsWebView2Ready())
-            {
-                if (overlay.WebViewLength > 0)
-                    InstallWebView2Offline(overlay, progress);
-                else
-                    Report(progress, 10, "WebView2 не найден (он не встроен в эту сборку).");
-            }
-
-            Report(progress, 38, "Остановка запущенных процессов из целевой папки…");
+            Report(progress, 10, "Остановка запущенных процессов из целевой папки…");
             StopProcessesInDir(targetDir);
             Directory.CreateDirectory(targetDir);
 
-            Report(progress, 42, "Распаковка файлов DanyaVPN…");
+            Report(progress, 15, "Очистка устаревших файлов WebView2…");
+            CleanupLegacyWebView(targetDir);
+
+            Report(progress, 20, "Распаковка файлов DanyaVPN…");
             string prefix = targetDir + Path.DirectorySeparatorChar;
             using (FileStream exeStream = new FileStream(overlay.ExePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             using (SubStream sub = new SubStream(exeStream, overlay.PayloadOffset, overlay.PayloadLength))
@@ -652,7 +529,7 @@ namespace DanyaVPN.Setup
                     entry.ExtractToFile(destPath, true);
 
                     if (done % 10 == 0 || done == total)
-                        Report(progress, 42 + (int)(38.0 * done / total), string.Format("Распаковка ({0}/{1})…", done, total));
+                        Report(progress, 20 + (int)(60.0 * done / total), string.Format("Распаковка ({0}/{1})…", done, total));
                 }
             }
 
@@ -1005,12 +882,8 @@ namespace DanyaVPN.Setup
             title.Location = new Point(24, 52);
             title.AutoSize = true;
 
-            OverlayInfo ov = OverlayReader.ReadSelf();
-            bool hasOfflineWebView = ov != null && ov.WebViewLength > 0;
             Label subtitle = new Label();
-            subtitle.Text = hasOfflineWebView
-                ? "Полностью автономная установка (WebView2 встроен, работает без интернета)"
-                : "Автоматическая установка с защищёнными настройками по умолчанию";
+            subtitle.Text = "Автономная установка с защищёнными настройками по умолчанию";
             subtitle.ForeColor = TextMuted;
             subtitle.Location = new Point(26, 84);
             subtitle.Size = new Size(510, 20);
