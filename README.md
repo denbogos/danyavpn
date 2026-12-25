@@ -6,7 +6,7 @@
 
 **Универсальный VPN-клиент для Windows и Android на базе Xray-core**
 
-[![Windows 2.3.0](https://img.shields.io/badge/Windows-2.3.0-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
+[![Windows 2.4.1](https://img.shields.io/badge/Windows-2.4.1-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
 [![Android 2.3.0](https://img.shields.io/badge/Android-2.3.0-3DE4AF?style=flat-square&logo=android&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
 [![Xray-core 26.12.22](https://img.shields.io/badge/Xray--core-26.12.22-6366F1?style=flat-square)](https://github.com/XTLS/Xray-core)
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-3B82F6?style=flat-square)](LICENSE)
@@ -47,6 +47,7 @@
 
 | Сильная сторона | Что это даёт |
 | :--- | :--- |
+| **Нативный UI без WebView2** | Windows-клиент работает на **Avalonia UI 11** со встроенным шрифтом Inter, векторными флагами и умными плитками задержки/скорости — внешний WebView2 Runtime не нужен. |
 | **Обход DPI (`VLESS + Reality`)** | Основной транспорт — `VLESS + Reality + xtls-rprx-vision` (TCP 443), плюс совместимость с `XHTTP`, `VMess`, `Trojan`, `Shadowsocks`, `xrayjson` и **Clash/Mihomo YAML**. |
 | **3 чистых режима маршрутизации** | **«Только ИИ»**, **«Всё кроме РФ»** (российские сайты, банки и LAN напрямую) и **«Всё через VPN»** + собственный JSON-оверлей `routing-overlay.json`. |
 | **Защита без утечек** | Системный TUN-адаптер (`Wintun`), WFP-фильтр портов `53 / 853`, блокировка глобального IPv6, **Split-DNS** и безразрывный **Kill Switch**. |
@@ -82,7 +83,8 @@ flowchart TD
 | Блокировка IPv6 | ✅ | — |
 | Конфиг Xray через `stdin:` (без записи ключей на диск) | ✅ | — |
 | Обновления через GitHub Releases (`SHA256SUMS.txt`) | ✅ | ✅ |
-| Проверка задержки и автоподбор лучшего узла | ✅ | ✅ |
+| Интерфейс без WebView2 (Avalonia UI 11 + Inter) | ✅ | — |
+| Проверка задержки и скорости соединения | ✅ | ✅ |
 | Тёмная / светлая / системная тема | ✅ | ✅ |
 
 ---
@@ -99,12 +101,10 @@ flowchart TD
 ## Быстрый старт за 30 секунд
 
 1. Скачайте файл из [Releases → Latest](https://github.com/denbogos/danyavpn/releases/latest):
-   - **Windows 10/11 (x64):** `DanyaVPN-Setup-2.3.0-public.exe` (установка с автозапуском без UAC) или `DanyaVPN-Portable-2.3.0-public-win-x64.zip` (без установки).
+   - **Windows 10/11 (x64):** `DanyaVPN-Setup-2.4.1-public.exe` (**95,5 МБ**, без WebView2, установка с автозапуском без UAC) или `DanyaVPN-Portable-2.4.1-public-win-x64.zip` (**95,4 МБ**, без установки).
    - **Android 8+ (arm64-v8a):** `DanyaVPN-2.3.0-public.apk`.
 2. Нажмите **«Добавить»** и вставьте ссылку/подписку (или импортируйте файл YAML/JSON/TXT).
 3. Выберите режим маршрутизации («Только ИИ», «Кроме РФ» или «Всё») и нажмите кнопку включения.
-
-> На старых сборках Windows 10 без предустановленного WebView2 установите [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 ---
 
@@ -115,14 +115,14 @@ flowchart TD
 - **Android:** PowerShell 7 (`pwsh`), JDK, Android SDK (`platforms;android-35`, `build-tools;35.0.0`), `libv2ray.aar`, `zxing-core-3.5.3.jar`, `geoip.dat`, `geosite.dat`.
 
 ```powershell
-# Windows: лёгкий Setup (без вшитого WebView2) + Portable ZIP
-pwsh -File clients\windows\Build-WindowsDist.ps1 -Flavor public -NoOfflineWebView2 -OutDir release-public
+# Windows: автономный Setup (Avalonia UI 11, без WebView2) + Portable ZIP
+pwsh -File clients\windows\Build-WindowsDist.ps1 -Flavor public -OutDir release-public
 
 # Android: универсальный APK (подпись отдельным ключом danyavpn-public.jks)
 pwsh -File clients\android\DanyaVPN\build.ps1 -Flavor public -Out release-public\DanyaVPN-2.3.0-public.apk
 
 # Автотесты дистрибутивов Windows (изолированно в %TEMP%)
-pwsh -File clients\windows\tests\Test-WindowsSetup.ps1 -Flavor public -NoOfflineWebView2 -DistDir release-public
+pwsh -File clients\windows\tests\Test-WindowsSetup.ps1 -Flavor public -DistDir release-public
 ```
 
 ---
@@ -143,7 +143,7 @@ danyavpn/
     ├── Geo-Assets.ps1              # Работа с базами geoip / geosite
     ├── personal.example.json       # Пустой шаблон для собственной сборки
     ├── windows/
-    │   ├── DanyaVPN.App/           # Клиент Windows (.NET 8 + WebView2 UI)
+    │   ├── DanyaVPN.App/           # Клиент Windows (.NET 8 + Avalonia UI 11, без WebView2)
     │   ├── DanyaVPN.Setup/         # Лёгкий установщик (.NET Framework 4.8 + PE-overlay)
     │   ├── tests/                  # Изолированные автотесты установщика и дистрибутива
     │   └── Build-WindowsDist.ps1   # Сборка Setup (.exe) и Portable (.zip)
@@ -162,4 +162,4 @@ danyavpn/
 ## Лицензия
 
 Проект распространяется под лицензией **GNU General Public License v3.0** — см. [`LICENSE`](LICENSE).
-В состав пакетов входят компоненты сторонних проектов под их собственными лицензиями (Xray-core — MPL-2.0, Wintun, шрифты Inter / Manrope — OFL, Twemoji Country Flags — CC-BY 4.0, ZXing — Apache 2.0).
+В состав пакетов входят компоненты сторонних проектов под их собственными лицензиями (Xray-core — MPL-2.0, Wintun, Avalonia UI / SkiaSharp — MIT, шрифт Inter — OFL, Twemoji Country Flags — CC-BY 4.0, ZXing — Apache 2.0).
