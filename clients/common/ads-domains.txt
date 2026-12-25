@@ -1,0 +1,26 @@
+# Рекламные сети и трекеры для профилей «… · без рекламы» (BlockSites в Happ).
+# Короткий список вместо geosite:category-ads: в нём есть xapi.ozon.ru (приложение Ozon),
+# clck.yandex.ru (переходы из поиска Яндекса), r.mail.ru (ссылки в письмах) — их блокировать нельзя.
+# Только самые крупные сети: ссылка happ:// должна влезать в одно сообщение Telegram (4096 символов).
+# Если сайт сломался — уберите строку и пересоберите профили (Build-Routing.ps1).
+
+# Google
+doubleclick.net
+googlesyndication.com
+googleadservices.com
+google-analytics.com
+
+# Яндекс (реклама и метрика, но не поиск)
+an.yandex.ru
+adfox.ru
+mc.yandex.ru
+
+# VK / Mail.ru (реклама, но не почта и не ссылки)
+ad.mail.ru
+target.my.com
+ads.vk.com
+
+# Прочие крупные сети
+adriver.ru
+criteo.com
+adnxs.com

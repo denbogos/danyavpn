@@ -1,0 +1,568 @@
+using System.Diagnostics;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+
+namespace DanyaVPN;
+
+public enum VpnState { Off, Connecting, On, Error }
+public enum TunnelHealth { None, Checking, Ok, Failed }
+
+/// <summary>Запуск/остановка xray.exe с TUN, учёт трафика, проверка связи, осторожные перезапуски.</summary>
+public sealed class VpnService : IDisposable
+{
+    public static string CoreDir => Path.Combine(AppSettings.Dir, "core");
+    public static string LogPath => Path.Combine(AppSettings.Dir, "xray.log");
+    static string ConfigPath => Path.Combine(AppSettings.Dir, "config.json");
+    static string SnapshotPath => Path.Combine(AppSettings.Dir, "runtime-diag-snapshot.json");
+
+    [DllImport("dnsapi.dll", EntryPoint = "DnsFlushResolverCache")]
+    static extern bool DnsFlushResolverCache();
+
+    static void FlushDnsCache()
+    {
+        try { DnsFlushResolverCache(); } catch { }
+    }
+
+    readonly AppSettings _s;
+    readonly SynchronizationContext _ui;
+    Process? _xray;
+    DnsLeakGuard? _dnsGuard;
+    int _connectionGeneration;
+    bool _stopping;
+    int _restarts;
+    long _rx0, _tx0;
+    CancellationTokenSource? _probeSession;
+    readonly System.Windows.Forms.Timer _networkDebounce = new() { Interval = 700 };
+    readonly NetworkRecovery _networkRecovery = new();
+    string _networkKey = "";
+    string _lastEndpointHost = "";
+    string _lastEndpointIp = "";
+    bool _checkingLink, _disposed;
+
+    public TunnelHealth Health { get; private set; }
+    public long CheckMs { get; private set; } = -1;
+    public DateTime? CheckedAt { get; private set; }
+    public string HealthDetail { get; private set; } = "";
+
+    public string HealthTitle => Health switch
+    {
+        TunnelHealth.Ok => TestSocksPort > 0 ? "Трафик через прокси идёт" : "Трафик через VPN идёт",
+        TunnelHealth.Failed => TestSocksPort > 0 ? "Нет ответа через прокси" : "Нет ответа через VPN",
+        _ => "Проверяю связь…",
+    };
+
+    public VpnState State { get; private set; } = VpnState.Off;
+    public string Message { get; private set; } = "";
+    public DateTime? Since { get; private set; }
+    /// <summary>Название сервера, к которому подключены.</summary>
+    public string ServerName { get; private set; } = "";
+    /// <summary>Ссылка сервера, к которому реально подключены (выбранный может отличаться до переподключения).</summary>
+    public string ConnectedLink { get; private set; } = "";
+    public bool IsAutoConnected { get; private set; }
+    public IReadOnlyList<string> ActiveAutoNames { get; private set; } = [];
+    public IReadOnlyList<string> ActiveAutoLinks { get; private set; } = [];
+    /// <summary>Тестовый режим без TUN: SOCKS-порт вместо адаптера (ничего в системе не меняет).</summary>
+    public int TestSocksPort { get; set; }
+    public event Action? Changed;
+
+    public VpnService(AppSettings s)
+    {
+        _s = s;
+        _ui = SynchronizationContext.Current ?? new SynchronizationContext();
+        ServerName = s.Current()?.Name ?? "";
+        _networkDebounce.Tick += (_, _) =>
+        {
+            _networkDebounce.Stop();
+            StartHealthCheck();
+        };
+        NetworkChange.NetworkAddressChanged += NetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged += NetworkChanged;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+    }
+
+    void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+        _ui.Post(_ =>
+        {
+            if (_disposed || State != VpnState.On || TestSocksPort != 0) return;
+            FlushDnsCache();
+            ResetHealth();
+            _networkRecovery.NetworkChanged(true);
+            Health = TunnelHealth.Checking;
+            _networkDebounce.Start();
+            Changed?.Invoke();
+        }, null);
+    }
+
+    void NetworkChanged(object? sender, EventArgs e)
+    {
+        _ui.Post(_ =>
+        {
+            if (_disposed || State != VpnState.On) return;
+            string key;
+            try { key = Probe.PhysicalNetworkKey(); }
+            catch (NetworkInformationException) { return; }
+            if (key == _networkKey) return;
+            _networkKey = key;
+            ResetHealth();
+            if (TestSocksPort == 0) _networkRecovery.NetworkChanged(key.Length != 0);
+            Health = TunnelHealth.Checking;
+            _networkDebounce.Start();
+            Changed?.Invoke();
+        }, null);
+    }
+
+    void ResetHealth()
+    {
+        _networkDebounce.Stop();
+        var previous = _probeSession;
+        _probeSession = null;
+        previous?.Cancel();
+        previous?.Dispose();
+        _checkingLink = false;
+        Health = TunnelHealth.None;
+        CheckMs = -1;
+        CheckedAt = null;
+        HealthDetail = "";
+    }
+
+    void Set(VpnState st, string msg = "")
+    {
+        if (st != VpnState.On) ResetHealth();
+        State = st; Message = msg;
+        _ui.Post(_ => { if (!_disposed) Changed?.Invoke(); }, null);
+    }
+
+    /// <summary>Другой VPN уже держит маршрут по умолчанию (Happ и т.п.)?</summary>
+    public static string? ForeignVpn()
+    {
+        foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != OperationalStatus.Up || ni.Name == XrayConfig.TunName) continue;
+            var n = (ni.Name + " " + ni.Description).ToLowerInvariant();
+            if (n.Contains("happ") || n.Contains("incy") || n.Contains("v2ray") || n.Contains("sing-tun") || n.Contains("nekoray") || n.Contains("hiddify"))
+                return ni.Name;
+        }
+        return null;
+    }
+
+    public void Connect()
+    {
+        if (State is VpnState.On or VpnState.Connecting) return;
+        _restarts = 0;
+        _ = StartCore();
+    }
+
+    async Task StartCore()
+    {
+        _stopping = false;
+        int generation = ++_connectionGeneration;
+        try
+        {
+            var candidates = _s.IsAuto ? _s.TopAutoCandidates(3) : (_s.Current() is { } single ? [single] : new List<Server>());
+            if (candidates.Count == 0) { Set(VpnState.Error, "Нет сервера — нажмите ＋ и добавьте ссылку или подписку."); return; }
+            if (TestSocksPort == 0)
+            {
+                var foreign = ForeignVpn();
+                if (foreign is not null) { Set(VpnState.Error, $"Сначала выключите другой VPN ({foreign}) — два сразу мешают друг другу."); return; }
+            }
+            var xray = Path.Combine(CoreDir, "xray.exe");
+            if (!File.Exists(xray)) { Set(VpnState.Error, "Нет движка: " + xray); return; }
+
+            var profile = RouteProfile.Load(_s.ProfilePath(), _s.Mode,
+                GeoAssets.IsRunetfreedomActive(CoreDir),
+                Path.Combine(AppSettings.Dir, "routing-overlay.user.json"));
+
+            System.Text.Json.Nodes.JsonObject cfg;
+            System.Text.Json.Nodes.JsonObject snapshot;
+            string logTitle;
+
+            if (_s.IsAuto && candidates.Count > 1)
+            {
+                Set(VpnState.Connecting, "Подбираю Топ-3…");
+                var hostCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                bool canProbeTcp = TestSocksPort == 0 && !(_dnsGuard is not null && _s.KillSwitch);
+                var parsed = new List<(Server srv, Link link)>();
+                foreach (var c in candidates)
+                {
+                    try { parsed.Add((c, Link.Parse(c.Link))); } catch { }
+                }
+                if (parsed.Count == 0)
+                    throw new InvalidOperationException("Ссылки серверов повреждены — добавьте рабочий сервер.");
+
+                if (TestSocksPort == 0)
+                {
+                    var distinctHosts = parsed.Select(x => x.link.Host).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    foreach (var host in distinctHosts)
+                    {
+                        if (System.Net.IPAddress.TryParse(host, out _)) { hostCache[host] = host; continue; }
+                        if (_dnsGuard is not null && _s.KillSwitch && _lastEndpointHost == host && _lastEndpointIp.Length > 0)
+                        {
+                            hostCache[host] = _lastEndpointIp;
+                            continue;
+                        }
+                        try
+                        {
+                            var addresses = await System.Net.Dns.GetHostAddressesAsync(host).WaitAsync(TimeSpan.FromSeconds(5));
+                            if (_disposed || generation != _connectionGeneration) return;
+                            var address = addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                                ?? addresses.FirstOrDefault();
+                            if (address is not null) hostCache[host] = address.ToString();
+                        }
+                        catch { }
+                    }
+                }
+
+                List<(Server srv, Link link)> live;
+                if (canProbeTcp)
+                {
+                    var checks = parsed.Select(async item =>
+                    {
+                        var tcpHost = hostCache.TryGetValue(item.link.Host, out var ip) ? ip : item.link.Host;
+                        if (!System.Net.IPAddress.TryParse(tcpHost, out _) && !hostCache.ContainsKey(item.link.Host))
+                            return (item, ok: false);
+                        using var tcp = new TcpClient();
+                        try
+                        {
+                            await tcp.ConnectAsync(tcpHost, item.link.Port).WaitAsync(TimeSpan.FromMilliseconds(3500));
+                            return (item, ok: true);
+                        }
+                        catch { return (item, ok: false); }
+                    }).ToList();
+                    var results = await Task.WhenAll(checks);
+                    if (_disposed || generation != _connectionGeneration) return;
+                    live = results.Where(r => r.ok).Select(r => r.item).ToList();
+                    if (live.Count == 0)
+                        throw new InvalidOperationException("Ни один из Топ-3 серверов не отвечает по TCP. Проверьте интернет или замерьте пинг.");
+                }
+                else
+                {
+                    live = TestSocksPort == 0
+                        ? parsed.Where(x => hostCache.ContainsKey(x.link.Host)).ToList()
+                        : parsed;
+                    if (live.Count == 0)
+                        throw new InvalidOperationException("Не удалось разрешить адреса серверов Топ-3.");
+                }
+
+                var liveLinks = live.Select(x => x.link).ToList();
+                var liveServers = live.Select(x => x.srv).ToList();
+                _lastEndpointHost = liveLinks[0].Host;
+                if (hostCache.TryGetValue(liveLinks[0].Host, out var firstIp)) _lastEndpointIp = firstIp;
+                IsAutoConnected = liveLinks.Count > 1;
+                ActiveAutoNames = liveServers.Select(x => x.Name).ToList();
+                ActiveAutoLinks = liveServers.Select(x => x.Link).ToList();
+                ServerName = liveLinks.Count > 1 ? $"Авто · {liveServers[0].Name}" : liveServers[0].Name;
+                ConnectedLink = liveLinks.Count > 1 ? AppSettings.AutoSelectKey : liveServers[0].Link;
+                logTitle = liveLinks.Count > 1 ? $"Авто (Топ-{liveLinks.Count}): {string.Join(", ", ActiveAutoNames)}" : liveServers[0].Name;
+                cfg = XrayConfig.Build(liveLinks, profile, TestSocksPort, hostCache.Count > 0 ? hostCache : null, _s.BlockIpv6);
+                snapshot = XrayConfig.BuildSanitizedSnapshot(liveLinks, profile, _s, cfg, autoMode: true);
+            }
+            else
+            {
+                var cur = candidates[0];
+                var link = Link.Parse(cur.Link);
+                IsAutoConnected = false;
+                ActiveAutoNames = [];
+                ActiveAutoLinks = [];
+                ServerName = cur.Name;
+                ConnectedLink = cur.Link;
+                logTitle = cur.Name;
+                Set(VpnState.Connecting, "Подключаюсь…");
+                string? endpointIp = null;
+                if (TestSocksPort == 0 && !System.Net.IPAddress.TryParse(link.Host, out _))
+                {
+                    if (_dnsGuard is not null && _s.KillSwitch && _lastEndpointHost == link.Host && _lastEndpointIp.Length > 0)
+                    {
+                        endpointIp = _lastEndpointIp;
+                    }
+                    else
+                    {
+                        var addresses = await System.Net.Dns.GetHostAddressesAsync(link.Host)
+                            .WaitAsync(TimeSpan.FromSeconds(8));
+                        if (_disposed || generation != _connectionGeneration) return;
+                        var address = addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                            ?? addresses.FirstOrDefault()
+                            ?? throw new InvalidOperationException("Для VPN-сервера не найден IP-адрес.");
+                        endpointIp = address.ToString();
+                        _lastEndpointHost = link.Host;
+                        _lastEndpointIp = endpointIp;
+                    }
+                }
+                else if (TestSocksPort == 0)
+                {
+                    _lastEndpointHost = link.Host;
+                    _lastEndpointIp = link.Host;
+                }
+                cfg = XrayConfig.Build(link, profile, TestSocksPort, endpointIp, _s.BlockIpv6);
+                snapshot = XrayConfig.BuildSanitizedSnapshot(link, profile, _s, cfg);
+            }
+
+            // Всегда передаём конфиг через stdin:, чтобы ключи и UUID не лежали на диске
+            bool usePipe = true;
+            Directory.CreateDirectory(AppSettings.Dir);
+            try { if (File.Exists(ConfigPath)) File.Delete(ConfigPath); } catch { }
+            try
+            {
+                File.WriteAllText(SnapshotPath, snapshot.ToJsonString(new() { WriteIndented = true }));
+            }
+            catch { }
+
+            if (TestSocksPort == 0)
+            {
+                ApplyDnsGuard(0, xray);
+            }
+
+            var psi = new ProcessStartInfo(xray, $"run -c \"{ConfigPath}\"")
+            {
+                WorkingDirectory = CoreDir, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            psi.Environment["XRAY_LOCATION_ASSET"] = GeoAssets.Resolve(CoreDir);
+            if (usePipe)
+            {
+                psi.Arguments = "run -format json -c stdin:";
+                psi.RedirectStandardInput = true;
+            }
+            File.WriteAllText(LogPath, $"== {DateTime.Now:dd.MM HH:mm:ss} запуск: {logTitle}, маршрут «{AppSettings.ModeTitle(_s.Mode)}»\r\n");
+            var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            p.OutputDataReceived += (_, e) => Log(e.Data);
+            p.ErrorDataReceived += (_, e) => Log(e.Data);
+            p.Exited += (_, _) => _ui.Post(_ => { if (!_disposed) OnExited(p); }, null);
+            p.Start();
+            p.BeginOutputReadLine(); p.BeginErrorReadLine();
+            _xray = p;
+            if (usePipe)
+            {
+                using var input = p.StandardInput;
+                await System.Text.Json.JsonSerializer.SerializeAsync(input.BaseStream, cfg);
+                if (_disposed || generation != _connectionGeneration || p != _xray) return;
+            }
+            _ = TestSocksPort > 0 ? WaitForSocks(p) : WaitForTun(p);
+        }
+        catch (Exception ex)
+        {
+            if (_disposed || generation != _connectionGeneration) return;
+            Stop();
+            Set(VpnState.Error, ex.Message);
+        }
+    }
+
+    async Task WaitForTun(Process p)
+    {
+        for (int i = 0; i < 40 && p == _xray && !p.HasExited; i++)
+        {
+            var ni = Tun();
+            if (ni is not null && ni.OperationalStatus == OperationalStatus.Up)
+            {
+                try
+                {
+                    var ipv4 = ni.GetIPProperties().GetIPv4Properties()
+                        ?? throw new InvalidOperationException("У адаптера VPN нет индекса IPv4.");
+                    ApplyDnsGuard(ipv4.Index, Path.Combine(CoreDir, "xray.exe"));
+                    FlushDnsCache();
+                }
+                catch (Exception ex)
+                {
+                    Stop();
+                    Set(VpnState.Error, ex.Message);
+                    return;
+                }
+                var st = ni.GetIPStatistics();
+                _rx0 = st.BytesReceived; _tx0 = st.BytesSent;
+                SetReady(p);
+                return;
+            }
+            await Task.Delay(250);
+        }
+        if (p == _xray && !p.HasExited)
+        {
+            Stop();
+            Set(VpnState.Error, "Адаптер не поднялся. Подробности — в журнале.");
+        }
+    }
+
+    async Task WaitForSocks(Process p)
+    {
+        await Task.Delay(800);
+        SetReady(p);
+    }
+
+    void SetReady(Process process)
+    {
+        if (_disposed || process != _xray || process.HasExited) return;
+        try { _networkKey = Probe.PhysicalNetworkKey(); }
+        catch (NetworkInformationException) { _networkKey = ""; }
+        Since = DateTime.Now;
+        Set(VpnState.On);
+        StartHealthCheck();
+    }
+
+    public void StartHealthCheck()
+    {
+        if (_disposed || State != VpnState.On || _checkingLink || _xray is null || _networkDebounce.Enabled) return;
+        _probeSession ??= new CancellationTokenSource();
+        _checkingLink = true;
+        Health = TunnelHealth.Checking;
+        CheckedAt = null;
+        CheckMs = -1;
+        HealthDetail = "";
+        Changed?.Invoke();
+        _ = VerifyLink(_xray, _probeSession.Token);
+    }
+
+    async Task VerifyLink(Process process, CancellationToken token)
+    {
+        Probe.HealthResult result;
+        try { result = await Probe.LinkHealth(XrayConfig.SpdPort, token); }
+        catch (Exception) when (token.IsCancellationRequested) { return; }
+        if (token.IsCancellationRequested || process != _xray || State != VpnState.On) return;
+        _checkingLink = false;
+        bool afterRestart = _networkRecovery.Restarting;
+        if (_networkRecovery.ShouldRestart(result.Ms > 0))
+        {
+            await RecoverAfterNetworkChange();
+            return;
+        }
+        Health = result.Ms > 0 ? TunnelHealth.Ok : TunnelHealth.Failed;
+        CheckMs = result.Ms;
+        CheckedAt = DateTime.Now;
+        HealthDetail = afterRestart && result.Ms <= 0
+            ? $"Переподключение не помогло. {result.Detail}"
+            : result.Detail;
+        Changed?.Invoke();
+    }
+
+    void Log(string? line)
+    {
+        if (string.IsNullOrEmpty(line)) return;
+        try { File.AppendAllText(LogPath, line + "\r\n"); } catch { }
+    }
+
+    void OnExited(Process p)
+    {
+        if (p != _xray) return;
+        _xray = null; Since = null;
+        if (!_stopping && _s.KillSwitch && TestSocksPort == 0)
+        {
+            try { ApplyDnsGuard(0, Path.Combine(CoreDir, "xray.exe")); } catch { }
+        }
+        else
+        {
+            ReleaseDnsGuard();
+        }
+        if (_stopping) { Set(VpnState.Off); return; }
+        bool recovering = _networkRecovery.Restarting;
+        _networkRecovery.Reset();
+        if (recovering)
+        {
+            Set(VpnState.Error, "Не удалось восстановить VPN после смены сети.");
+            return;
+        }
+        // Упал сам. Перезапуск с паузами — без «шторма» переподключений.
+        int[] delays = [15, 60, 180];
+        if (_restarts < delays.Length)
+        {
+            var d = delays[_restarts++];
+            Set(VpnState.Connecting, $"Движок остановился, повтор через {d} с…");
+            _ = RestartAfterDelay(d);
+        }
+        else Set(VpnState.Error, "Движок останавливается снова и снова. Смотрите журнал.");
+    }
+
+    async Task RestartAfterDelay(int seconds)
+    {
+        await Task.Delay(seconds * 1000);
+        if (!_disposed && !_stopping && _xray is null && State == VpnState.Connecting) await StartCore();
+    }
+
+    public void Stop()
+    {
+        _networkRecovery.Reset();
+        StopCore(keepKillSwitch: false);
+    }
+
+    void StopCore(bool keepKillSwitch = false)
+    {
+        _stopping = true;
+        ++_connectionGeneration;
+        ResetHealth();
+        var p = _xray;
+        try { if (p is not null && !p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }
+        try { if (File.Exists(ConfigPath)) File.Delete(ConfigPath); } catch { }
+        if (keepKillSwitch && _s.KillSwitch && TestSocksPort == 0)
+        {
+            try { ApplyDnsGuard(0, Path.Combine(CoreDir, "xray.exe")); } catch { }
+        }
+        else
+        {
+            ReleaseDnsGuard();
+        }
+        FlushDnsCache();
+        _xray = null; Since = null;
+        IsAutoConnected = false;
+        ActiveAutoNames = [];
+        ActiveAutoLinks = [];
+        Set(VpnState.Off);
+    }
+
+    void ApplyDnsGuard(int tunIndex, string xrayExePath)
+    {
+        var next = DnsLeakGuard.Start(tunIndex, _s.BlockIpv6, _s.KillSwitch, xrayExePath);
+        var prev = _dnsGuard;
+        _dnsGuard = next;
+        prev?.Dispose();
+    }
+
+    async Task RecoverAfterNetworkChange()
+    {
+        StopCore(keepKillSwitch: true);
+        int generation = _connectionGeneration;
+        Set(VpnState.Connecting, "Сеть изменилась. Переподключаю VPN…");
+        await Task.Delay(500);
+        if (!_disposed && generation == _connectionGeneration) await StartCore();
+    }
+
+    void ReleaseDnsGuard()
+    {
+        _dnsGuard?.Dispose();
+        _dnsGuard = null;
+    }
+
+    public void Reconnect()
+    {
+        ServerName = _s.Current()?.Name ?? "";
+        if (State is not (VpnState.On or VpnState.Connecting)) { _ui.Post(_ => Changed?.Invoke(), null); return; }
+        _networkRecovery.Reset();
+        StopCore(keepKillSwitch: true);
+        Thread.Sleep(500);
+        Connect();
+    }
+
+    static NetworkInterface? Tun() =>
+        NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == XrayConfig.TunName);
+
+    /// <summary>Байты за сеанс (принято, отправлено).</summary>
+    public (long Rx, long Tx) Traffic()
+    {
+        if (State != VpnState.On || TestSocksPort > 0) return (0, 0);
+        try
+        {
+            var st = Tun()?.GetIPStatistics();
+            return st is null ? (0, 0) : (st.BytesReceived - _rx0, st.BytesSent - _tx0);
+        }
+        catch { return (0, 0); }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        NetworkChange.NetworkAddressChanged -= NetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= NetworkChanged;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        Stop();
+        _networkDebounce.Dispose();
+    }
+}

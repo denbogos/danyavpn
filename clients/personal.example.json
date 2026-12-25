@@ -1,0 +1,10 @@
+{
+  "endpointManifestUrl": "",
+  "endpointPublicKey": "",
+  "hostkeyRealitySha256": "",
+  "windowsOtaKey": "",
+  "windowsOtaChannel": "",
+  "androidOtaBase": "",
+  "managerOtaBase": "",
+  "managerAdminBase": ""
+}

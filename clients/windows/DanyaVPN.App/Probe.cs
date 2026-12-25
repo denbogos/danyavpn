@@ -1,0 +1,226 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Text.Json.Nodes;
+
+namespace DanyaVPN;
+
+/// <summary>
+/// Замеры. Пинг серверов — временный xray.exe с SOCKS-входом на каждый сервер; после замера процесс завершается.
+/// Работает и при включённом VPN: соединения временного Xray привязаны к настоящему сетевому адаптеру (мимо туннеля),
+/// поэтому меряется прямой путь до каждого сервера — как если бы вы к нему подключились.
+/// </summary>
+public static class Probe
+{
+    public const string TestUrl = "https://www.gstatic.com/generate_204";
+    const int BasePort = 20100;
+
+    /// <summary>Пинг серверов: ссылка → мс (-1 — нет связи).</summary>
+    public static async Task<Dictionary<string, long>> PingAll(IList<string> rawLinks, CancellationToken ct = default)
+    {
+        var res = new Dictionary<string, long>();
+        var links = new List<Link>();
+        var raws = new List<string>();
+        foreach (var r in rawLinks.Distinct())
+        {
+            try { links.Add(Link.Parse(r)); raws.Add(r); } catch { res[r] = -1; }
+        }
+        if (links.Count == 0) return res;
+        var nic = PhysicalNic();
+        // По 40 серверов за раз — короче конфиг; не больше 6 одновременных проверок (без «шторма» соединений)
+        for (int start = 0; start < links.Count; start += 40)
+        {
+            var part = links.Skip(start).Take(40).ToList();
+            var partRaw = raws.Skip(start).Take(40).ToList();
+            var cfg = XrayConfig.Probe(part, BasePort);
+            if (nic is not null)
+                foreach (var ob in cfg["outbounds"]!.AsArray().OfType<JsonObject>())
+                {
+                    var ss = ob["streamSettings"] as JsonObject ?? new JsonObject();
+                    var so = ss["sockopt"] as JsonObject ?? new JsonObject();
+                    so["interface"] = nic;
+                    ss["sockopt"] = so;
+                    ob["streamSettings"] = ss;
+                }
+            var path = Path.Combine(AppSettings.Dir, "probe.json");
+            File.WriteAllText(path, cfg.ToJsonString());
+            using var p = StartXray(path);
+            try
+            {
+                // Ждём, пока поднимется первый вход
+                for (int i = 0; i < 40 && !p.HasExited && !PortOpen(BasePort); i++) await Task.Delay(100, ct);
+                if (p.HasExited)
+                {
+                    // Конфиг целиком не принят (какая-то ссылка «ломает» ядро) — проверяем по одному
+                    if (part.Count == 1) res[partRaw[0]] = -1;
+                    else foreach (var raw in partRaw) res[raw] = (await PingAll([raw], ct)).GetValueOrDefault(raw, -1);
+                    continue;
+                }
+                using var sem = new SemaphoreSlim(6);
+                var tasks = part.Select(async (_, i) =>
+                {
+                    await sem.WaitAsync(ct);
+                    try { var ms = await Latency(BasePort + i, ct); lock (res) res[partRaw[i]] = ms; }
+                    finally { sem.Release(); }
+                }).ToList();
+                await Task.WhenAll(tasks);
+            }
+            finally
+            {
+                try { if (!p.HasExited) p.Kill(); } catch { }
+                try { File.Delete(path); } catch { }
+            }
+        }
+        return res;
+    }
+
+    internal const string FallbackUrl = "https://www.cloudflare.com/cdn-cgi/trace";
+    internal readonly record struct HealthResult(long Ms, string Detail);
+
+    internal static async Task<HealthResult> LinkHealth(
+        Func<string, CancellationToken, Task<int>> request, CancellationToken ct)
+    {
+        async Task<HealthResult> CheckEndpoint(string url, int expected)
+        {
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var status = await request(url, ct).ConfigureAwait(false);
+                return status == expected
+                    ? new(Math.Max(1, sw.ElapsedMilliseconds), "")
+                    : new(-1, $"HTTP {status}");
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                return new(-1, CheckError(e));
+            }
+        }
+
+        var primary = await CheckEndpoint(TestUrl, 204).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return primary.Ms > 0 ? primary : await CheckEndpoint(FallbackUrl, 200).ConfigureAwait(false);
+    }
+
+    internal static Task<HealthResult> LinkHealth(int port, CancellationToken ct) =>
+        LinkHealth((url, token) => Status(port, url, token), ct);
+
+    internal static async Task<int> Status(int port, string url, CancellationToken ct)
+    {
+        using var http = Client(port, TimeSpan.FromSeconds(4), allowRedirects: false);
+        using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
+            .ConfigureAwait(false);
+        return (int)response.StatusCode;
+    }
+
+    internal static string CheckError(Exception error) => error switch
+    {
+        OperationCanceledException or TimeoutException => "Таймаут HTTPS",
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => "Ошибка TLS",
+        _ => "Не удалось выполнить HTTPS-запрос",
+    };
+
+    /// <summary>Задержка запроса через SOCKS-порт (мс) или -1.</summary>
+    public static async Task<long> Latency(int socksPort, CancellationToken ct = default)
+    {
+        try
+        {
+            using var h = Client(socksPort, TimeSpan.FromSeconds(8));
+            using (await h.GetAsync(TestUrl, ct)) { }
+            var sw = Stopwatch.StartNew();
+            using var response = await h.GetAsync(TestUrl, ct);
+            return response.IsSuccessStatusCode ? Math.Max(1, sw.ElapsedMilliseconds) : -1;
+        }
+        catch { return -1; }
+    }
+
+    /// <summary>Скорость через VPN (Мбит/с): вниз ≤ 8 с / 25 МБ, вверх ≤ 8 с / 6 МБ.</summary>
+    public static async Task<(double down, double up)> Speed(CancellationToken ct = default)
+    {
+        double down = -1, up = -1;
+        try
+        {
+            using var h = Client(XrayConfig.SpdPort, TimeSpan.FromSeconds(20));
+            using var r = await h.GetAsync("https://speed.cloudflare.com/__down?bytes=25000000", HttpCompletionOption.ResponseHeadersRead, ct);
+            await using var s = await r.Content.ReadAsStreamAsync(ct);
+            var buf = new byte[1 << 16];
+            long bytes = 0;
+            var sw = Stopwatch.StartNew();
+            int n;
+            while ((n = await s.ReadAsync(buf, ct)) > 0) { bytes += n; if (sw.ElapsedMilliseconds > 8000) break; }
+            down = bytes * 8 / sw.Elapsed.TotalSeconds / 1e6;
+        }
+        catch { }
+        try
+        {
+            using var h = Client(XrayConfig.SpdPort, TimeSpan.FromSeconds(20));
+            var data = new byte[6_000_000];
+            var sw = Stopwatch.StartNew();
+            using var r = await h.PostAsync("https://speed.cloudflare.com/__up", new ByteArrayContent(data), ct);
+            up = data.Length * 8 / sw.Elapsed.TotalSeconds / 1e6;
+        }
+        catch { }
+        return (down, up);
+    }
+
+    static HttpClient Client(int socksPort, TimeSpan timeout, bool allowRedirects = true)
+    {
+        var proxy = new WebProxy($"socks5://127.0.0.1:{socksPort}");
+        if (socksPort == XrayConfig.SpdPort)
+            proxy.Credentials = new NetworkCredential(XrayConfig.SpdUser, XrayConfig.SpdPass);
+        return new(new SocketsHttpHandler
+        {
+            Proxy = proxy, UseProxy = true,
+            ConnectTimeout = timeout, PooledConnectionLifetime = TimeSpan.FromSeconds(30),
+            AllowAutoRedirect = allowRedirects,
+        }) { Timeout = timeout };
+    }
+
+    static Process StartXray(string config)
+    {
+        var xray = Path.Combine(VpnService.CoreDir, "xray.exe");
+        var psi = new ProcessStartInfo(xray, $"run -c \"{config}\"")
+        {
+            WorkingDirectory = VpnService.CoreDir, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        psi.Environment["XRAY_LOCATION_ASSET"] = GeoAssets.Resolve(VpnService.CoreDir);
+        var p = Process.Start(psi)!;
+        p.BeginOutputReadLine(); p.BeginErrorReadLine();
+        return p;
+    }
+
+    static bool PortOpen(int port)
+    {
+        try { using var c = new TcpClient(); return c.ConnectAsync("127.0.0.1", port).Wait(150) && c.Connected; }
+        catch { return false; }
+    }
+
+    /// <summary>Настоящий сетевой адаптер с маршрутом по умолчанию (не туннель VPN).</summary>
+    public static string? PhysicalNic() => PhysicalInterfaces().FirstOrDefault()?.Name;
+
+    internal static string PhysicalNetworkKey() => string.Join("|", PhysicalInterfaces()
+        .Select(adapter =>
+        {
+            var properties = adapter.GetIPProperties();
+            var addresses = properties.UnicastAddresses.Select(a => a.Address.ToString())
+                .Concat(properties.GatewayAddresses.Select(a => a.Address.ToString()))
+                .OrderBy(a => a, StringComparer.Ordinal);
+            return adapter.Id + ":" + string.Join(",", addresses);
+        })
+        .OrderBy(key => key, StringComparer.Ordinal));
+
+    static IEnumerable<NetworkInterface> PhysicalInterfaces()
+    {
+        foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != OperationalStatus.Up) continue;
+            if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+            var n = (ni.Name + " " + ni.Description).ToLowerInvariant();
+            if (n.Contains("danyavpn") || n.Contains("happ") || n.Contains("wintun") || n.Contains("tap") || n.Contains("virtual") || n.Contains("vpn")) continue;
+            var props = ni.GetIPProperties();
+            if (props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)))
+                yield return ni;
+        }
+    }
+}

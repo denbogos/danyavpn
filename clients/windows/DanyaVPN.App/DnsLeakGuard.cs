@@ -1,0 +1,313 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace DanyaVPN;
+
+/// <summary>Динамический сеанс WFP: защита DNS/DoT (53/853), блокировка глобального IPv6 и настраиваемый Kill Switch.</summary>
+internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
+{
+    const uint DynamicSession = 1;
+    const uint RpcAuthWinnt = 10;
+    const uint FwpUint8 = 1, FwpUint16 = 2, FwpUint32 = 3, FwpUint64 = 4, FwpByteBlobType = 12;
+    const uint FwpV4AddrMask = 0x100, FwpV6AddrMask = 0x101;
+    const uint MatchEqual = 0, MatchFlagsNoneSet = 8, MatchNotEqual = 10;
+    const uint IsLoopback = 1, ActionBlock = 0x1001, ActionPermit = 0x1002;
+    const byte WeightPermit = 15, WeightBlock = 10;
+
+    static readonly Guid TransportV4 = new("09e61aea-d214-46e2-9b21-b26b0b2f28c8");
+    static readonly Guid TransportV6 = new("e1735bde-013f-4655-b351-a49e15762df0");
+    static readonly Guid AleAuthConnectV4 = new("c38d57d1-05a7-4c33-904f-7fbceee60e82");
+    static readonly Guid AleAuthConnectV6 = new("4a72393b-319f-44bc-84c3-ba54dcb3b6b4");
+    static readonly Guid AleAppId = new("d78e1e87-8644-4ea5-9437-d809ecefc971");
+    static readonly Guid IpLocalInterface = new("4cd62a49-59c3-4969-b7f3-bda5d32890a4");
+    static readonly Guid IpRemoteAddress = new("b235ae9a-1d64-49b8-a44c-5ff3d9095045");
+    static readonly Guid InterfaceIndex = new("667fd755-d695-434a-8af5-d3835a1259bc");
+    static readonly Guid RemotePort = new("c35a604d-d22b-4e1a-91b4-68f674ee674b");
+    static readonly Guid Protocol = new("3971ef2b-623e-4f9a-8cb1-6e79b806b9a7");
+    static readonly Guid Flags = new("632ce23b-5167-435c-86d7-e903684aa80c");
+
+    private DnsLeakGuard() : base(true) { }
+
+    public static DnsLeakGuard Start(int tunIndex) =>
+        Start(tunIndex, blockIpv6: true, killSwitch: false, xrayExePath: null);
+
+    public static DnsLeakGuard Start(int tunIndex, bool blockIpv6 = true, bool killSwitch = false, string? xrayExePath = null)
+    {
+        if (tunIndex < 0) throw new ArgumentOutOfRangeException(nameof(tunIndex));
+        var session = new Session { Flags = DynamicSession, TransactionTimeout = 3000 };
+        Check(FwpmEngineOpen0(null, RpcAuthWinnt, IntPtr.Zero, ref session, out var engine), "открыть сеанс");
+        IntPtr appId = IntPtr.Zero;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(xrayExePath) && File.Exists(xrayExePath))
+            {
+                if (FwpmGetAppIdFromFileName0(xrayExePath, out appId) != 0)
+                    appId = IntPtr.Zero;
+            }
+
+            ulong tunLuid = 0;
+            if (tunIndex > 0)
+            {
+                if (ConvertInterfaceIndexToLuid((uint)tunIndex, out tunLuid) != 0)
+                    tunLuid = 0;
+            }
+
+            Check(FwpmTransactionBegin0(engine, 0), "начать транзакцию");
+            var sublayerKey = Guid.NewGuid();
+            var sublayer = new SubLayer
+            {
+                Key = sublayerKey,
+                Display = new DisplayData { Name = "DanyaVPN · Protection Sublayer" },
+                Weight = 0x7FFF,
+            };
+            Check(FwpmSubLayerAdd0(engine, ref sublayer, IntPtr.Zero), "добавить подслой WFP");
+
+            // 1. Блокировка DNS (53) и DoT (853) вне TUN и loopback
+            foreach (var layer in new[] { TransportV4, TransportV6 })
+            {
+                foreach (uint port in new uint[] { 53, 853 })
+                {
+                    engine.BlockDnsOrDot(sublayerKey, layer, (uint)tunIndex, 6, port);
+                    engine.BlockDnsOrDot(sublayerKey, layer, (uint)tunIndex, 17, port);
+                }
+            }
+
+            // 2. Блокировка глобального IPv6 (если включена)
+            if (blockIpv6)
+            {
+                engine.AddIpv6Guard(sublayerKey, allowTunLuid: 0, appId, "DanyaVPN · IPv6 block");
+            }
+
+            // 3. Kill Switch (если включён)
+            if (killSwitch)
+            {
+                engine.AddKillSwitchV4(sublayerKey, tunLuid, appId);
+                if (!blockIpv6)
+                {
+                    engine.AddIpv6Guard(sublayerKey, allowTunLuid: tunLuid, appId, "DanyaVPN · Kill Switch IPv6");
+                }
+            }
+
+            Check(FwpmTransactionCommit0(engine), "включить фильтры");
+            return engine;
+        }
+        catch
+        {
+            engine.Dispose();
+            throw;
+        }
+        finally
+        {
+            if (appId != IntPtr.Zero) FwpmFreeMemory0(ref appId);
+        }
+    }
+
+    void BlockDnsOrDot(Guid sublayer, Guid layer, uint tunIndex, uint protocol, uint port)
+    {
+        var list = new List<Condition>
+        {
+            new(Flags, MatchFlagsNoneSet, FwpUint32, new UIntPtr(IsLoopback)),
+            new(RemotePort, MatchEqual, FwpUint16, new UIntPtr(port)),
+            new(Protocol, MatchEqual, FwpUint8, new UIntPtr(protocol)),
+        };
+        if (tunIndex > 0)
+            list.Add(new(InterfaceIndex, MatchNotEqual, FwpUint32, new UIntPtr(tunIndex)));
+        AddFilter(sublayer, layer, "DanyaVPN · DNS/DoT protection", ActionBlock, WeightBlock, list.ToArray());
+    }
+
+    void AddIpv6Guard(Guid sublayer, ulong allowTunLuid, IntPtr appId, string blockName)
+    {
+        var allocs = new List<IntPtr>();
+        try
+        {
+            AddV6PermitMask(sublayer, allocs, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 128, "DanyaVPN · Allow IPv6 loopback");
+            AddV6PermitMask(sublayer, allocs, [0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 10, "DanyaVPN · Allow IPv6 link-local");
+            AddV6PermitMask(sublayer, allocs, [0xFC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 7, "DanyaVPN · Allow IPv6 ULA");
+            if (appId != IntPtr.Zero)
+                AddFilter(sublayer, AleAuthConnectV6, "DanyaVPN · Allow xray IPv6", ActionPermit, WeightPermit,
+                    [new(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)appId.ToInt64())]);
+            if (allowTunLuid != 0)
+            {
+                var pLuid = AllocUInt64(allowTunLuid, allocs);
+                AddFilter(sublayer, AleAuthConnectV6, "DanyaVPN · Allow TUN IPv6", ActionPermit, WeightPermit,
+                    [new(IpLocalInterface, MatchEqual, FwpUint64, (UIntPtr)(ulong)pLuid.ToInt64())]);
+            }
+            AddFilter(sublayer, AleAuthConnectV6, blockName, ActionBlock, WeightBlock, []);
+        }
+        finally
+        {
+            foreach (var p in allocs) Marshal.FreeHGlobal(p);
+        }
+    }
+
+    void AddKillSwitchV4(Guid sublayer, ulong tunLuid, IntPtr appId)
+    {
+        var allocs = new List<IntPtr>();
+        try
+        {
+            AddV4PermitMask(sublayer, allocs, 0x7F000000u, 0xFF000000u, "DanyaVPN · Kill Switch allow loopback");
+            AddV4PermitMask(sublayer, allocs, 0x0A000000u, 0xFF000000u, "DanyaVPN · Kill Switch allow LAN 10/8");
+            AddV4PermitMask(sublayer, allocs, 0xAC100000u, 0xFFF00000u, "DanyaVPN · Kill Switch allow LAN 172.16/12");
+            AddV4PermitMask(sublayer, allocs, 0xC0A80000u, 0xFFFF0000u, "DanyaVPN · Kill Switch allow LAN 192.168/16");
+            AddV4PermitMask(sublayer, allocs, 0xA9FE0000u, 0xFFFF0000u, "DanyaVPN · Kill Switch allow link-local");
+            AddV4PermitMask(sublayer, allocs, 0xE0000000u, 0xF0000000u, "DanyaVPN · Kill Switch allow multicast");
+            AddV4PermitMask(sublayer, allocs, 0xFFFFFFFFu, 0xFFFFFFFFu, "DanyaVPN · Kill Switch allow broadcast");
+            if (appId != IntPtr.Zero)
+                AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · Kill Switch allow xray", ActionPermit, WeightPermit,
+                    [new(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)appId.ToInt64())]);
+            if (tunLuid != 0)
+            {
+                var pLuid = AllocUInt64(tunLuid, allocs);
+                AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · Kill Switch allow TUN", ActionPermit, WeightPermit,
+                    [new(IpLocalInterface, MatchEqual, FwpUint64, (UIntPtr)(ulong)pLuid.ToInt64())]);
+            }
+            AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · Kill Switch IPv4", ActionBlock, WeightBlock, []);
+        }
+        finally
+        {
+            foreach (var p in allocs) Marshal.FreeHGlobal(p);
+        }
+    }
+
+    void AddV4PermitMask(Guid sublayer, List<IntPtr> allocs, uint addrHostOrder, uint maskHostOrder, string name)
+    {
+        var p = Marshal.AllocHGlobal(Marshal.SizeOf<V4AddrMask>());
+        allocs.Add(p);
+        Marshal.StructureToPtr(new V4AddrMask { Addr = addrHostOrder, Mask = maskHostOrder }, p, false);
+        AddFilter(sublayer, AleAuthConnectV4, name, ActionPermit, WeightPermit,
+            [new(IpRemoteAddress, MatchEqual, FwpV4AddrMask, (UIntPtr)(ulong)p.ToInt64())]);
+    }
+
+    void AddV6PermitMask(Guid sublayer, List<IntPtr> allocs, byte[] addr16, byte prefixLen, string name)
+    {
+        var p = Marshal.AllocHGlobal(17);
+        allocs.Add(p);
+        Marshal.Copy(addr16, 0, p, 16);
+        Marshal.WriteByte(p, 16, prefixLen);
+        AddFilter(sublayer, AleAuthConnectV6, name, ActionPermit, WeightPermit,
+            [new(IpRemoteAddress, MatchEqual, FwpV6AddrMask, (UIntPtr)(ulong)p.ToInt64())]);
+    }
+
+    static IntPtr AllocUInt64(ulong val, List<IntPtr> allocs)
+    {
+        var p = Marshal.AllocHGlobal(sizeof(ulong));
+        allocs.Add(p);
+        Marshal.WriteInt64(p, unchecked((long)val));
+        return p;
+    }
+
+    void AddFilter(Guid sublayer, Guid layer, string name, uint actionType, byte weight, Condition[] conditions)
+    {
+        GCHandle pin = default;
+        try
+        {
+            IntPtr condPtr = IntPtr.Zero;
+            if (conditions.Length > 0)
+            {
+                pin = GCHandle.Alloc(conditions, GCHandleType.Pinned);
+                condPtr = pin.AddrOfPinnedObject();
+            }
+            var filter = new Filter
+            {
+                Key = Guid.NewGuid(),
+                Display = new DisplayData { Name = name },
+                Layer = layer,
+                Sublayer = sublayer,
+                Weight = new Value(FwpUint8, new UIntPtr(weight)),
+                ConditionCount = (uint)conditions.Length,
+                Conditions = condPtr,
+                Action = new FilterAction { Type = actionType },
+            };
+            Check(FwpmFilterAdd0(this, ref filter, IntPtr.Zero, out _), $"добавить фильтр ({name})");
+        }
+        finally
+        {
+            if (pin.IsAllocated) pin.Free();
+        }
+    }
+
+    static void Check(uint code, string action)
+    {
+        if (code != 0) throw new InvalidOperationException($"Защита WFP: не удалось {action} (WFP 0x{code:X8}).");
+    }
+
+    protected override bool ReleaseHandle() => FwpmEngineClose0(handle) == 0;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DisplayData { public string? Name, Description; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Session
+    {
+        public Guid Key;
+        public DisplayData Display;
+        public uint Flags, TransactionTimeout, ProcessId;
+        public IntPtr Sid, UserName;
+        public int KernelMode;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct SubLayer
+    {
+        public Guid Key;
+        public DisplayData Display;
+        public uint Flags;
+        public IntPtr ProviderKey;
+        public Blob ProviderData;
+        public ushort Weight;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct V4AddrMask { public uint Addr, Mask; }
+    [StructLayout(LayoutKind.Sequential)]
+    readonly struct Value(uint type, UIntPtr data)
+    {
+        public readonly uint Type = type;
+        public readonly UIntPtr Data = data;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    readonly struct Condition(Guid field, uint match, uint type, UIntPtr data)
+    {
+        public readonly Guid Field = field;
+        public readonly uint Match = match;
+        public readonly Value Value = new(type, data);
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Blob { public uint Size; public IntPtr Data; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct FilterAction { public uint Type; public Guid Key; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Filter
+    {
+        public Guid Key;
+        public DisplayData Display;
+        public uint Flags;
+        public IntPtr Provider;
+        public Blob ProviderData;
+        public Guid Layer, Sublayer;
+        public Value Weight;
+        public uint ConditionCount;
+        public IntPtr Conditions;
+        public FilterAction Action;
+        public ulong Context, ContextPadding;
+        public IntPtr Reserved;
+        public ulong FilterId;
+        public Value EffectiveWeight;
+    }
+
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    static extern uint ConvertInterfaceIndexToLuid(uint interfaceIndex, out ulong interfaceLuid);
+    [DllImport("fwpuclnt.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern uint FwpmEngineOpen0(string? server, uint authentication, IntPtr identity, ref Session session, out DnsLeakGuard engine);
+    [DllImport("fwpuclnt.dll", ExactSpelling = true)]
+    static extern uint FwpmEngineClose0(IntPtr engine);
+    [DllImport("fwpuclnt.dll", ExactSpelling = true)]
+    static extern uint FwpmTransactionBegin0(DnsLeakGuard engine, uint flags);
+    [DllImport("fwpuclnt.dll", ExactSpelling = true)]
+    static extern uint FwpmTransactionCommit0(DnsLeakGuard engine);
+    [DllImport("fwpuclnt.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern uint FwpmSubLayerAdd0(DnsLeakGuard engine, ref SubLayer subLayer, IntPtr securityDescriptor);
+    [DllImport("fwpuclnt.dll", ExactSpelling = true)]
+    static extern uint FwpmFilterAdd0(DnsLeakGuard engine, ref Filter filter, IntPtr securityDescriptor, out ulong id);
+    [DllImport("fwpuclnt.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern uint FwpmGetAppIdFromFileName0(string fileName, out IntPtr appId);
+    [DllImport("fwpuclnt.dll", ExactSpelling = true)]
+    static extern void FwpmFreeMemory0(ref IntPtr p);
+}

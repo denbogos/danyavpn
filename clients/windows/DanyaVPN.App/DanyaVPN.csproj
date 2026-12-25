@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DanyaVPN</AssemblyName>
+    <RootNamespace>DanyaVPN</RootNamespace>
+    <Version>2.3.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <DanyaFlavor Condition="'$(DanyaFlavor)' == ''">personal</DanyaFlavor>
+    <DanyaGithubRepo Condition="'$(DanyaGithubRepo)' == ''">denbogos/danyavpn</DanyaGithubRepo>
+  </PropertyGroup>
+
+  <Target Name="GenerateDanyaBuildConfig" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_BuildConfigFile>$(IntermediateOutputPath)BuildConfig.g.cs</_BuildConfigFile>
+    </PropertyGroup>
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\..\Generate-BuildConfig.ps1&quot; -Target csharp -Flavor &quot;$(DanyaFlavor)&quot; -GithubRepo &quot;$(DanyaGithubRepo)&quot; -OutFile &quot;$(_BuildConfigFile)&quot;" />
+    <ItemGroup>
+      <Compile Remove="$(_BuildConfigFile)" />
+      <Compile Include="$(_BuildConfigFile)" />
+      <FileWrites Include="$(_BuildConfigFile)" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
+  </ItemGroup>
+
+  <!-- Профили маршрутов (без секретов) кладём рядом с exe -->
+  <ItemGroup>
+    <None Include="..\..\generated\happ-mode-*.json" Link="profiles\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\common\routing-overlay.json" Link="profiles\routing-overlay.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Интерфейс (HTML/CSS/JS, шрифты Manrope — OFL, Twemoji Country Flags — CC-BY 4.0) -->
+  <ItemGroup>
+    <None Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

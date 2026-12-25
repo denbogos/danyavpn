@@ -1,0 +1,23 @@
+# Build outputs
+bin/
+obj/
+build/
+dist/
+release-public/
+
+# Local configs & secrets
+*.local.*
+*.env
+*.key
+*.pem
+*.jks
+settings.json
+config.json
+*.log
+
+# IDE / OS
+.vs/
+.vscode/
+Thumbs.db
+desktop.ini
+.DS_Store

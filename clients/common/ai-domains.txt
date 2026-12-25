@@ -1,0 +1,114 @@
+# Домены ИИ-сервисов для режима B (только они идут через VPN).
+# Формат: один домен на строку; поддомены включаются автоматически.
+# После правки пересоберите профили: pwsh -File clients\Build-Routing.ps1
+
+# --- OpenAI / ChatGPT ---
+openai.com
+chatgpt.com
+chat.com
+oaistatic.com
+oaiusercontent.com
+sora.com
+openaiapi-site.azureedge.net
+featureassets.org
+prodregistryv2.org
+livekit.cloud
+
+# --- Anthropic / Claude ---
+anthropic.com
+claude.ai
+claude.com
+claudeusercontent.com
+clau.de
+servd-anthropic-website.b-cdn.net
+sentry.io
+intercom.io
+intercomcdn.com
+
+# --- Google Gemini / AI Studio / NotebookLM / Antigravity (весь Google без YouTube) ---
+google.com
+google.ru
+googleapis.com
+gstatic.com
+googleusercontent.com
+gvt1.com
+gvt2.com
+withgoogle.com
+pki.goog
+google.dev
+g.co
+goo.gl
+accounts.google.com
+oauth2.googleapis.com
+firebaseinstallations.googleapis.com
+gemini.google.com
+gemini.google
+aistudio.google.com
+ai.google.dev
+makersuite.google.com
+generativelanguage.googleapis.com
+alkalimakersuite-pa.clients6.google.com
+aisandbox-pa.googleapis.com
+proactivebackend-pa.googleapis.com
+robinfrontend-pa.googleapis.com
+notebooklm.google.com
+notebooklm.google
+labs.google
+deepmind.google
+bard.google.com
+antigravity.google
+cloudcode-pa.googleapis.com
+daily-cloudcode-pa.googleapis.com
+autopush-cloudcode-pa.googleapis.com
+content-cloudcode-pa.googleapis.com
+cloudaicompanion.googleapis.com
+codeassist.google.com
+geller-pa.googleapis.com
+
+# --- Проверки Cloudflare и фичефлаги, которые грузят ИИ-сайты ---
+challenges.cloudflare.com
+statsigapi.net
+featuregates.org
+
+# --- Другие ИИ-сервисы и API ---
+perplexity.ai
+pplx.ai
+x.ai
+grok.com
+mistral.ai
+cohere.com
+huggingface.co
+hf.co
+openrouter.ai
+groq.com
+together.ai
+replicate.com
+midjourney.com
+poe.com
+character.ai
+elevenlabs.io
+runwayml.com
+suno.com
+cursor.com
+cursor.sh
+githubcopilot.com
+copilot.microsoft.com
+deepl.com
+
+# --- Не ИИ, но заблокированы в РФ и плохо работают через Zapret (только сайт; торренты идут напрямую) ---
+rutracker.org
+rutracker.net
+rutracker.cc
+rutrk.org
+rutor.info
+rutor.is
+cdnbunny.org
+deltarockme.com
+# 4PDA прячет темы WhatsApp/Instagram от российских IP (ошибка 451) — сайт и приложение через VPN
+4pda.to
+# ECH: браузер с DoH прячет имя сайта за cloudflare-ech.com — ТСПУ такие соединения режет,
+# а Happ не видит настоящий домен. Через VPN они проходят (проверено 30.10.2026 на rutracker).
+cloudflare-ech.com
+
+# --- Проверка IP (чтобы диагностика в режиме B показывала IP сервера) ---
+ipinfo.io

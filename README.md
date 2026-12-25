@@ -1,0 +1,165 @@
+<div align="center">
+
+<img src="docs/assets/logo.png" alt="DanyaVPN" width="96" />
+
+# DanyaVPN
+
+**Универсальный VPN-клиент для Windows и Android на базе Xray-core**
+
+[![Windows 2.3.0](https://img.shields.io/badge/Windows-2.3.0-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
+[![Android 2.3.0](https://img.shields.io/badge/Android-2.3.0-3DE4AF?style=flat-square&logo=android&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
+[![Xray-core 26.12.22](https://img.shields.io/badge/Xray--core-26.12.22-6366F1?style=flat-square)](https://github.com/XTLS/Xray-core)
+[![License GPLv3](https://img.shields.io/badge/License-GPLv3-3B82F6?style=flat-square)](LICENSE)
+[![Downloads](https://img.shields.io/github/downloads/denbogos/danyavpn/total?style=flat-square&color=10B981)](https://github.com/denbogos/danyavpn/releases)
+
+Работает с любыми совместимыми серверами и подписками: `VLESS`, `VMess`, `Trojan`, `Shadowsocks`, `xrayjson` и **Clash/Mihomo YAML**.
+
+**[⬇ Скачать Windows (Setup)](https://github.com/denbogos/danyavpn/releases/latest)** · **[Portable ZIP](https://github.com/denbogos/danyavpn/releases/latest)** · **[Android APK](https://github.com/denbogos/danyavpn/releases/latest)** · **[SHA-256](https://github.com/denbogos/danyavpn/releases/latest)**
+
+</div>
+
+---
+
+## Интерфейс
+
+<p align="center">
+  <img src="docs/assets/screen-dark.png" alt="DanyaVPN — главный экран (тёмная тема)" width="880" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/screen-settings.png" alt="Настройки — защита, обновления и базы" />
+      <br />
+      <sub><b>Настройки</b> — защита, обновления и базы</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/screen-light.png" alt="Главный экран — светлая тема" />
+      <br />
+      <sub><b>Светлая тема</b> — главный экран</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Почему DanyaVPN
+
+| Сильная сторона | Что это даёт |
+| :--- | :--- |
+| **Обход DPI (`VLESS + Reality`)** | Основной транспорт — `VLESS + Reality + xtls-rprx-vision` (TCP 443), плюс совместимость с `XHTTP`, `VMess`, `Trojan`, `Shadowsocks`, `xrayjson` и **Clash/Mihomo YAML**. |
+| **3 чистых режима маршрутизации** | **«Только ИИ»**, **«Всё кроме РФ»** (российские сайты, банки и LAN напрямую) и **«Всё через VPN»** + собственный JSON-оверлей `routing-overlay.json`. |
+| **Защита без утечек** | Системный TUN-адаптер (`Wintun`), WFP-фильтр портов `53 / 853`, блокировка глобального IPv6, **Split-DNS** и безразрывный **Kill Switch**. |
+| **Автообновления с проверкой** | Релизы с GitHub со сверкой `SHA256SUMS.txt` и тихое автообновление RU-баз `runetfreedom` с проверкой `.sha256sum` и `xray -test`. |
+
+---
+
+## Как устроена защита
+
+```mermaid
+flowchart TD
+    Apps["Приложения (браузеры, ИИ-клиенты, игры)"] --> TUN["TUN-адаптер DanyaVPN (Xray-core + Wintun)"]
+    TUN --> WFP["WFP-фильтр портов 53 / 853 (без утечки DNS)"]
+    WFP --> IPv6["Блокировка глобального IPv6 (WFP + Xray)"]
+    IPv6 --> KS["Kill Switch (блокировка вне VPN / LAN при обрыве)"]
+    KS --> SDNS["Split-DNS + 3 режима маршрутизации + routing-overlay.json"]
+    SDNS -->|"РФ / банки / локальная сеть"| Direct["Напрямую"]
+    SDNS -->|"Остальное / ИИ-сервисы"| Proxy["Выбранный VPN-узел (VLESS / Reality)"]
+```
+
+---
+
+## Возможности по платформам
+
+| Функция | Windows (`DanyaVPN.App`) | Android (`DanyaVPN`) |
+| :--- | :---: | :---: |
+| VLESS (Reality/XHTTP/TCP/WS/gRPC), VMess, Trojan, Shadowsocks | ✅ | ✅ |
+| Подписки и парсер **Clash/Mihomo YAML** + импорт файла | ✅ | ✅ |
+| 3 режима маршрутизации («Только ИИ», «Всё кроме РФ», «Всё через VPN») | ✅ | ✅ |
+| RU-базы `runetfreedom` (автообновление + `SHA-256` + `xray -test`) | ✅ | ✅ |
+| Split-DNS + блокировка утечек DNS (WFP 53 / 853) | ✅ | ✅ |
+| Настраиваемый Kill Switch | ✅ | ✅ |
+| Блокировка IPv6 | ✅ | — |
+| Конфиг Xray через `stdin:` (без записи ключей на диск) | ✅ | — |
+| Обновления через GitHub Releases (`SHA256SUMS.txt`) | ✅ | ✅ |
+| Проверка задержки и автоподбор лучшего узла | ✅ | ✅ |
+| Тёмная / светлая / системная тема | ✅ | ✅ |
+
+---
+
+## Безопасность и приватность
+
+- **Без ключей на диске (Windows):** конфигурация Xray передаётся через `stdin:` — файл `config.json` с ключами и UUID не сохраняется на диск.
+- **Пароль на локальном прокси:** SOCKS-порт `10840` (`spd-in`) защищён случайными учётными данными каждой сессии (используется и при проверке обновлений).
+- **Чистый публичный профиль:** в репозитории и `public`-сборках нет личных URL, ключей, IP-адресов и телеметрии — отсутствие секретов проверяется автотестами `9/9`.
+- **Проверяемость сборок:** все артефакты сопровождаются `SHA256SUMS.txt`, APK подписан отдельным ключом `CN=DanyaVPN Public`.
+
+---
+
+## Быстрый старт за 30 секунд
+
+1. Скачайте файл из [Releases → Latest](https://github.com/denbogos/danyavpn/releases/latest):
+   - **Windows 10/11 (x64):** `DanyaVPN-Setup-2.3.0-public.exe` (установка с автозапуском без UAC) или `DanyaVPN-Portable-2.3.0-public-win-x64.zip` (без установки).
+   - **Android 8+ (arm64-v8a):** `DanyaVPN-2.3.0-public.apk`.
+2. Нажмите **«Добавить»** и вставьте ссылку/подписку (или импортируйте файл YAML/JSON/TXT).
+3. Выберите режим маршрутизации («Только ИИ», «Кроме РФ» или «Всё») и нажмите кнопку включения.
+
+> На старых сборках Windows 10 без предустановленного WebView2 установите [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+---
+
+## Сборка из исходников
+
+### Требования
+- **Windows:** PowerShell 7 (`pwsh`), .NET 8 SDK, встроенный .NET Framework 4.8 (`csc.exe`), файлы ядра (`xray.exe`, `wintun.dll`, `geoip.dat`, `geosite.dat`, `xray.version`, `LICENSE`, `LICENSE-Wintun`).
+- **Android:** PowerShell 7 (`pwsh`), JDK, Android SDK (`platforms;android-35`, `build-tools;35.0.0`), `libv2ray.aar`, `zxing-core-3.5.3.jar`, `geoip.dat`, `geosite.dat`.
+
+```powershell
+# Windows: лёгкий Setup (без вшитого WebView2) + Portable ZIP
+pwsh -File clients\windows\Build-WindowsDist.ps1 -Flavor public -NoOfflineWebView2 -OutDir release-public
+
+# Android: универсальный APK (подпись отдельным ключом danyavpn-public.jks)
+pwsh -File clients\android\DanyaVPN\build.ps1 -Flavor public -Out release-public\DanyaVPN-2.3.0-public.apk
+
+# Автотесты дистрибутивов Windows (изолированно в %TEMP%)
+pwsh -File clients\windows\tests\Test-WindowsSetup.ps1 -Flavor public -NoOfflineWebView2 -DistDir release-public
+```
+
+---
+
+## Структура проекта
+
+```text
+danyavpn/
+├── LICENSE                         # GNU General Public License v3.0
+├── README.md
+├── docs/
+│   └── assets/                     # Логотип и скриншоты интерфейса
+└── clients/
+    ├── common/                     # Общие списки доменов и routing-overlay.json
+    ├── generated/                  # Предсобранные профили маршрутизации (A-full, B-ai, C-noru)
+    ├── Generate-BuildConfig.ps1    # Генератор BuildConfig (C# / Java) для public / personal
+    ├── Build-Routing.ps1           # Генерация профилей маршрутизации
+    ├── Geo-Assets.ps1              # Работа с базами geoip / geosite
+    ├── personal.example.json       # Пустой шаблон для собственной сборки
+    ├── windows/
+    │   ├── DanyaVPN.App/           # Клиент Windows (.NET 8 + WebView2 UI)
+    │   ├── DanyaVPN.Setup/         # Лёгкий установщик (.NET Framework 4.8 + PE-overlay)
+    │   ├── tests/                  # Изолированные автотесты установщика и дистрибутива
+    │   └── Build-WindowsDist.ps1   # Сборка Setup (.exe) и Portable (.zip)
+    └── android/
+        └── DanyaVPN/               # Android-клиент (без Gradle: aapt2 → javac → d8 → apksigner)
+```
+
+---
+
+## Известные ограничения
+
+- Нативное Android-приложение `mos.ru` проверяет наличие `tun0` на уровне ОС и не работает с включённым VPN; веб-версия `mos.ru` работает напрямую.
+
+---
+
+## Лицензия
+
+Проект распространяется под лицензией **GNU General Public License v3.0** — см. [`LICENSE`](LICENSE).
+В состав пакетов входят компоненты сторонних проектов под их собственными лицензиями (Xray-core — MPL-2.0, Wintun, шрифты Inter / Manrope — OFL, Twemoji Country Flags — CC-BY 4.0, ZXing — Apache 2.0).
