@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/assets/logo.png" alt="DanyaVPN" width="96" />
+<a href="#danyavpn"><img src="docs/assets/logo.png" alt="DanyaVPN" width="96" /></a>
 
 # DanyaVPN
 
-**Универсальный VPN-клиент для Windows и Android на базе Xray-core**
+**Нативный VPN-клиент для Windows и Android на базе Xray-core — без WebView2, рекламы и телеметрии**
 
 [![Windows 2.4.2](https://img.shields.io/badge/Windows-2.4.2-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
 [![Android 2.3.0](https://img.shields.io/badge/Android-2.3.0-3DE4AF?style=flat-square&logo=android&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
@@ -12,9 +12,11 @@
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-3B82F6?style=flat-square)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/denbogos/danyavpn/total?style=flat-square&color=10B981)](https://github.com/denbogos/danyavpn/releases)
 
-Работает с любыми совместимыми серверами и подписками: `VLESS`, `VMess`, `Trojan`, `Shadowsocks`, `xrayjson` и **Clash/Mihomo YAML**.
+Работает с любыми совместимыми серверами и подписками: `VLESS (Reality / Vision / XHTTP)`, `VMess`, `Trojan`, `Shadowsocks`, `xrayjson` и **Clash / Mihomo YAML**.
 
-**[⬇ Скачать Windows (Setup)](https://github.com/denbogos/danyavpn/releases/latest)** · **[Portable ZIP](https://github.com/denbogos/danyavpn/releases/latest)** · **[Android APK](https://github.com/denbogos/danyavpn/releases/latest)** · **[SHA-256](https://github.com/denbogos/danyavpn/releases/latest)**
+**[⬇ Windows Setup (95,5 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-2.4.2-public.exe)** · **[Portable ZIP (95,5 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-2.4.2-public-win-x64.zip)** · **[Android APK (arm64)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-2.3.0-public.apk)** · **[SHA-256](https://github.com/denbogos/danyavpn/releases/latest/download/SHA256SUMS.txt)**
+
+[Интерфейс](#интерфейс) · [Почему DanyaVPN](#почему-danyavpn) · [Быстрый старт](#быстрый-старт-за-30-секунд) · [Защита](#безопасность-и-приватность) · [Сборка](#для-разработчиков)
 
 </div>
 
@@ -23,23 +25,41 @@
 ## Интерфейс
 
 <p align="center">
-  <img src="docs/assets/screen-dark.png" alt="DanyaVPN — главный экран (тёмная тема)" width="880" />
+  <a href="https://raw.githubusercontent.com/denbogos/danyavpn/main/docs/assets/screen-dark.png">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset="docs/assets/screen-light.png" />
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screen-dark.png" />
+      <img src="docs/assets/screen-dark.png" alt="DanyaVPN 2.4.2 — главный экран (Windows, Avalonia UI 11)" width="900" />
+    </picture>
+  </a>
 </p>
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/screen-settings.png" alt="Настройки — защита, обновления и базы" />
-      <br />
-      <sub><b>Настройки</b> — защита, обновления и базы</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/screen-light.png" alt="Главный экран — светлая тема" />
-      <br />
-      <sub><b>Светлая тема</b> — главный экран</sub>
-    </td>
-  </tr>
-</table>
+<details>
+<summary><b>Светлая тема — главный экран Windows (Avalonia UI 11)</b></summary>
+<p align="center">
+  <a href="https://raw.githubusercontent.com/denbogos/danyavpn/main/docs/assets/screen-light.png">
+    <img src="docs/assets/screen-light.png" alt="DanyaVPN 2.4.2 — светлая тема (главный экран Windows)" width="900" />
+  </a>
+</p>
+</details>
+
+<details>
+<summary><b>Настройки — защита от утечек, обновления и базы маршрутизации</b></summary>
+<p align="center">
+  <a href="https://raw.githubusercontent.com/denbogos/danyavpn/main/docs/assets/screen-settings.png">
+    <img src="docs/assets/screen-settings.png" alt="DanyaVPN 2.4.2 — настройки, защита и обновления" width="900" />
+  </a>
+</p>
+</details>
+
+<details>
+<summary><b>Меню трея Windows — нативный DPI-рендерер (2.4.2)</b></summary>
+<p align="center">
+  <a href="https://raw.githubusercontent.com/denbogos/danyavpn/main/docs/assets/screen-tray.png">
+    <img src="docs/assets/screen-tray.png" alt="DanyaVPN 2.4.2 — меню трея Windows и подменю маршрутов" width="760" />
+  </a>
+</p>
+</details>
 
 ---
 
@@ -47,26 +67,26 @@
 
 | Сильная сторона | Что это даёт |
 | :--- | :--- |
-| **Нативный UI без WebView2** | Windows-клиент работает на **Avalonia UI 11** со встроенным шрифтом Inter, векторными флагами и умными плитками задержки/скорости — внешний WebView2 Runtime не нужен. |
-| **Обход DPI (`VLESS + Reality`)** | Основной транспорт — `VLESS + Reality + xtls-rprx-vision` (TCP 443), плюс совместимость с `XHTTP`, `VMess`, `Trojan`, `Shadowsocks`, `xrayjson` и **Clash/Mihomo YAML**. |
-| **3 чистых режима маршрутизации** | **«Только ИИ»**, **«Всё кроме РФ»** (российские сайты, банки и LAN напрямую) и **«Всё через VPN»** + собственный JSON-оверлей `routing-overlay.json`. |
+| **Нативный UI без WebView2** | Windows-клиент работает на **Avalonia UI 11** со встроенным шрифтом Inter, векторными флагами и умными плитками задержки/скорости (38/62) — внешний WebView2 Runtime не нужен. |
+| **Обход DPI (`VLESS + Reality`)** | Основной транспорт — `VLESS + Reality + xtls-rprx-vision` (TCP 443), плюс совместимость с `XHTTP`, `VMess`, `Trojan`, `Shadowsocks`, `xrayjson` и **Clash / Mihomo YAML**. |
+| **3 чистых режима маршрутизации** | **«Только ИИ»**, **«Кроме РФ»** (российские сайты, банки и LAN напрямую) и **«Всё»** + собственный JSON-оверлей `routing-overlay.json`. |
 | **Защита без утечек** | Системный TUN-адаптер (`Wintun`), WFP-фильтр портов `53 / 853`, блокировка глобального IPv6, **Split-DNS** и безразрывный **Kill Switch**. |
-| **Автообновления с проверкой** | Релизы с GitHub со сверкой `SHA256SUMS.txt` и тихое автообновление RU-баз `runetfreedom` с проверкой `.sha256sum` и `xray -test`. |
+| **Проверяемость и автообновления** | Релизы с GitHub со сверкой `SHA256SUMS.txt` и тихое автообновление RU-баз `runetfreedom` с проверкой `.sha256sum` и `xray -test`. |
 
 ---
 
-## Как устроена защита
+## Быстрый старт за 30 секунд
 
-```mermaid
-flowchart TD
-    Apps["Приложения (браузеры, ИИ-клиенты, игры)"] --> TUN["TUN-адаптер DanyaVPN (Xray-core + Wintun)"]
-    TUN --> WFP["WFP-фильтр портов 53 / 853 (без утечки DNS)"]
-    WFP --> IPv6["Блокировка глобального IPv6 (WFP + Xray)"]
-    IPv6 --> KS["Kill Switch (блокировка вне VPN / LAN при обрыве)"]
-    KS --> SDNS["Split-DNS + 3 режима маршрутизации + routing-overlay.json"]
-    SDNS -->|"РФ / банки / локальная сеть"| Direct["Напрямую"]
-    SDNS -->|"Остальное / ИИ-сервисы"| Proxy["Выбранный VPN-узел (VLESS / Reality)"]
-```
+1. Скачайте нужный файл из [Releases → Latest](https://github.com/denbogos/danyavpn/releases/latest) или из таблицы ниже.
+2. Нажмите **«Добавить»** и вставьте ссылку/подписку (или импортируйте файл YAML / JSON / TXT).
+3. Выберите режим маршрутизации («Только ИИ», «Кроме РФ» или «Всё») и нажмите кнопку питания.
+
+| Файл | Платформа | Размер | Когда выбрать |
+| :--- | :--- | :---: | :--- |
+| [`DanyaVPN-Setup-2.4.2-public.exe`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-2.4.2-public.exe) | Windows 10/11 (x64) | 95,5 МБ | Обычная установка с автозапуском без UAC |
+| [`DanyaVPN-Portable-2.4.2-public-win-x64.zip`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-2.4.2-public-win-x64.zip) | Windows 10/11 (x64) | 95,5 МБ | Без установки: распаковать и запустить `DanyaVPN.exe` |
+| [`DanyaVPN-2.3.0-public.apk`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-2.3.0-public.apk) | Android 8+ (arm64-v8a) | 40,9 МБ | Смартфоны и планшеты (`CN=DanyaVPN Public`) |
+| [`SHA256SUMS.txt`](https://github.com/denbogos/danyavpn/releases/latest/download/SHA256SUMS.txt) | Все | — | Контрольные суммы SHA-256 всех файлов релиза |
 
 ---
 
@@ -76,11 +96,11 @@ flowchart TD
 | :--- | :---: | :---: |
 | VLESS (Reality/XHTTP/TCP/WS/gRPC), VMess, Trojan, Shadowsocks | ✅ | ✅ |
 | Подписки и парсер **Clash/Mihomo YAML** + импорт файла | ✅ | ✅ |
-| 3 режима маршрутизации («Только ИИ», «Всё кроме РФ», «Всё через VPN») | ✅ | ✅ |
+| 3 режима маршрутизации («Только ИИ», «Кроме РФ», «Всё») | ✅ | ✅ |
 | RU-базы `runetfreedom` (автообновление + `SHA-256` + `xray -test`) | ✅ | ✅ |
 | Split-DNS + блокировка утечек DNS (WFP 53 / 853) | ✅ | ✅ |
 | Настраиваемый Kill Switch | ✅ | ✅ |
-| Блокировка IPv6 | ✅ | — |
+| Блокировка IPv6 (WFP + Xray) | ✅ | — |
 | Конфиг Xray через `stdin:` (без записи ключей на диск) | ✅ | — |
 | Обновления через GitHub Releases (`SHA256SUMS.txt`) | ✅ | ✅ |
 | Интерфейс без WebView2 (Avalonia UI 11 + Inter) | ✅ | — |
@@ -96,19 +116,28 @@ flowchart TD
 - **Чистый публичный профиль:** в репозитории и `public`-сборках нет личных URL, ключей, IP-адресов и телеметрии — отсутствие секретов проверяется автотестами `9/9`.
 - **Проверяемость сборок:** все артефакты сопровождаются `SHA256SUMS.txt`, APK подписан отдельным ключом `CN=DanyaVPN Public`.
 
+<details>
+<summary><b>Как устроена защита трафика (схема маршрутизации)</b></summary>
+
+```mermaid
+flowchart TD
+    Apps["Приложения (браузеры, ИИ-клиенты, игры)"] --> TUN["TUN-адаптер DanyaVPN (Xray-core + Wintun)"]
+    TUN --> WFP["WFP-фильтр портов 53 / 853 (без утечки DNS)"]
+    WFP --> IPv6["Блокировка глобального IPv6 (WFP + Xray)"]
+    IPv6 --> KS["Kill Switch (блокировка вне VPN / LAN при обрыве)"]
+    KS --> SDNS["Split-DNS + 3 режима маршрутизации + routing-overlay.json"]
+    SDNS -->|"РФ / банки / локальная сеть"| Direct["Напрямую"]
+    SDNS -->|"Остальное / ИИ-сервисы"| Proxy["Выбранный VPN-узел (VLESS / Reality)"]
+```
+
+</details>
+
 ---
 
-## Быстрый старт за 30 секунд
+## Для разработчиков
 
-1. Скачайте файл из [Releases → Latest](https://github.com/denbogos/danyavpn/releases/latest):
-   - **Windows 10/11 (x64):** `DanyaVPN-Setup-2.4.2-public.exe` (**95,5 МБ**, без WebView2, установка с автозапуском без UAC) или `DanyaVPN-Portable-2.4.2-public-win-x64.zip` (**95,5 МБ**, без установки).
-   - **Android 8+ (arm64-v8a):** `DanyaVPN-2.3.0-public.apk`.
-2. Нажмите **«Добавить»** и вставьте ссылку/подписку (или импортируйте файл YAML/JSON/TXT).
-3. Выберите режим маршрутизации («Только ИИ», «Кроме РФ» или «Всё») и нажмите кнопку включения.
-
----
-
-## Сборка из исходников
+<details>
+<summary><b>Сборка из исходников и автотесты</b></summary>
 
 ### Требования
 - **Windows:** PowerShell 7 (`pwsh`), .NET 8 SDK, встроенный .NET Framework 4.8 (`csc.exe`), файлы ядра (`xray.exe`, `wintun.dll`, `geoip.dat`, `geosite.dat`, `xray.version`, `LICENSE`, `LICENSE-Wintun`).
@@ -125,9 +154,10 @@ pwsh -File clients\android\DanyaVPN\build.ps1 -Flavor public -Out release-public
 pwsh -File clients\windows\tests\Test-WindowsSetup.ps1 -Flavor public -DistDir release-public
 ```
 
----
+</details>
 
-## Структура проекта
+<details>
+<summary><b>Структура проекта</b></summary>
 
 ```text
 danyavpn/
@@ -150,6 +180,8 @@ danyavpn/
     └── android/
         └── DanyaVPN/               # Android-клиент (без Gradle: aapt2 → javac → d8 → apksigner)
 ```
+
+</details>
 
 ---
 
