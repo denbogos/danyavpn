@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Avalonia;
@@ -10,6 +11,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Media.Transformation;
 using Avalonia.Threading;
 
 namespace DanyaVPN.UI;
@@ -35,11 +37,43 @@ public partial class MainWindow : Window
     bool _initialShotTaken;
     double _animPhase;
 
-    // Спиннер кнопки обновлений
+    // Спиннер кнопки обновлений и дыхание ореола
     RotateTransform? _updSpinTransform;
     RotateTransform? _pwSpinTransform;
+    ScaleTransform? _haloScale;
     ScaleTransform? _wave1Scale;
     ScaleTransform? _wave2Scale;
+
+    // Стабильные кнопки сегментов (чтобы работали скользящие пилюли)
+    readonly List<(string Key, Button Btn)> _modeBtns = [];
+    readonly List<(string Key, Button Btn)> _themeBtns = [];
+    int _activeModeIdx;
+    int _activeThemeIdx;
+    bool _modeThumbPlaced;
+    bool _themeThumbPlaced;
+
+    // Count-up анимация цифр в плитках «Задержка / Скорость»
+    long _lastLatTarget = -1;
+    double _latStartVal, _latCurrentVal, _latTargetVal;
+    double _latAnimStart = -1;
+    TextBlock? _latValTb;
+
+    double _lastDownTarget = -1;
+    double _downStartVal, _downCurrentVal, _downTargetVal;
+    double _downAnimStart = -1;
+    TextBlock? _downValTb;
+
+    double _lastUpTarget = -1;
+    double _upStartVal, _upCurrentVal, _upTargetVal;
+    double _upAnimStart = -1;
+    TextBlock? _upValTb;
+
+    bool _countUpActive;
+    const double CountUpDurationSec = 0.45;
+
+    // Счётчики поколений для плавного скрытия диалогов и тоста
+    int _overlayGen;
+    int _toastGen;
 
     public static string? ShotPath { get; set; }
 
@@ -102,8 +136,11 @@ public partial class MainWindow : Window
         _toastTimer.Tick += (_, _) =>
         {
             _toastTimer.Stop();
-            ToastBorder.IsVisible = false;
+            HideToast();
         };
+
+        ModesGrid.SizeChanged += (_, _) => PositionThumb(ModesGrid, ModeThumb, _activeModeIdx, animate: false);
+        ThemeGrid.SizeChanged += (_, _) => PositionThumb(ThemeGrid, ThemeThumb, _activeThemeIdx, animate: false);
 
         PropertyChanged += (_, e) =>
         {
@@ -192,6 +229,9 @@ public partial class MainWindow : Window
 
     void SetupAnimations()
     {
+        _haloScale = new ScaleTransform(1, 1);
+        PwHalo.RenderTransform = _haloScale;
+
         _wave1Scale = new ScaleTransform(1, 1);
         _wave2Scale = new ScaleTransform(1, 1);
         PwWave1.RenderTransform = _wave1Scale;
@@ -211,42 +251,67 @@ public partial class MainWindow : Window
 
     void UpdateAnimTimer()
     {
-        bool need = IsVisible && _state is { } s && (s.State == "On" || s.State == "Connecting" || s.Updates.Busy);
+        bool need = IsVisible && ((_state is { } s && (s.State == "On" || s.State == "Connecting" || s.Updates.Busy)) || _countUpActive);
         if (need && !_animTimer.IsEnabled) _animTimer.Start();
         else if (!need && _animTimer.IsEnabled) _animTimer.Stop();
     }
 
     void OnAnimTick(object? sender, EventArgs e)
     {
-        _animPhase = (_animPhase + 0.033) % 1000.0;
+        _animPhase = (_animPhase + 0.033) % 10000.0;
         if (_state is null) return;
 
-        if (_state.State == "On")
+        if (_state.State == "On" && _haloScale is not null)
         {
-            ApplyWave(PwWave1, _wave1Scale!, (_animPhase % 3.2) / 3.2);
-            ApplyWave(PwWave2, _wave2Scale!, ((_animPhase + 1.6) % 3.2) / 3.2);
+            double breathe = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * ((_animPhase % 4.5) / 4.5));
+            double scale = 1.0 + 0.13 * breathe;
+            _haloScale.ScaleX = scale;
+            _haloScale.ScaleY = scale;
+            PwHalo.Opacity = 0.42 + 0.48 * breathe;
         }
         else
         {
-            PwWave1.Opacity = 0;
-            PwWave2.Opacity = 0;
+            PwHalo.Opacity = 0;
+            if (_haloScale is not null) { _haloScale.ScaleX = 1; _haloScale.ScaleY = 1; }
         }
+
+        PwWave1.Opacity = 0;
+        PwWave2.Opacity = 0;
 
         if (_state.State == "Connecting" && _pwSpinTransform is not null)
             _pwSpinTransform.Angle = (_animPhase * 380) % 360;
 
         if (_state.Updates.Busy && _updSpinTransform is not null)
             _updSpinTransform.Angle = (_animPhase * 300) % 360;
+
+        if (_countUpActive)
+        {
+            bool anyRunning = false;
+            anyRunning |= StepCountUp(ref _latAnimStart, _latStartVal, _latTargetVal, ref _latCurrentVal, _latValTb);
+            anyRunning |= StepCountUp(ref _downAnimStart, _downStartVal, _downTargetVal, ref _downCurrentVal, _downValTb);
+            anyRunning |= StepCountUp(ref _upAnimStart, _upStartVal, _upTargetVal, ref _upCurrentVal, _upValTb);
+            _countUpActive = anyRunning;
+            if (!_countUpActive) UpdateAnimTimer();
+        }
     }
 
-    static void ApplyWave(Ellipse el, ScaleTransform sc, double t)
+    bool StepCountUp(ref double startTime, double startVal, double targetVal, ref double currentVal, TextBlock? tb)
     {
-        // Ease-out cubic matching CSS cubic-bezier(.15,.6,.3,1)
-        double eased = 1 - Math.Pow(1 - t, 2.4);
-        double scale = 0.88 + (1.36 - 0.88) * eased;
-        sc.ScaleX = scale;
-        sc.ScaleY = scale;
-        el.Opacity = 0.42 * (1 - eased);
+        if (startTime < 0) return false;
+        double elapsed = _animPhase - startTime;
+        if (elapsed < 0) elapsed = 0;
+        double t = Math.Clamp(elapsed / CountUpDurationSec, 0, 1);
+        double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+        currentVal = startVal + (targetVal - startVal) * eased;
+        if (tb is not null)
+            tb.Text = Math.Round(currentVal).ToString(CultureInfo.InvariantCulture);
+        if (t >= 1.0)
+        {
+            currentVal = targetVal;
+            startTime = -1;
+            return false;
+        }
+        return true;
     }
 
     void OnTopBarPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -360,10 +425,26 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(() => Toast(text));
             return;
         }
+        _toastGen++;
         ToastText.Text = text;
         ToastBorder.IsVisible = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            ToastBorder.Classes.Add("open");
+        }, DispatcherPriority.Render);
         _toastTimer.Stop();
         _toastTimer.Start();
+    }
+
+    void HideToast()
+    {
+        int gen = ++_toastGen;
+        ToastBorder.Classes.Remove("open");
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (gen == _toastGen)
+                ToastBorder.IsVisible = false;
+        }, TimeSpan.FromMilliseconds(220));
     }
 
     public async Task Shot(string? path = null)
@@ -535,10 +616,19 @@ public partial class MainWindow : Window
         PwSpinner.Width = PwWrap.Width;
         PwSpinner.Height = PwWrap.Height;
         PwSpinner.IsVisible = wait;
-        if (!on) { PwWave1.Opacity = 0; PwWave2.Opacity = 0; }
+        PwHalo.Width = proxyMode ? 80 : 96;
+        PwHalo.Height = proxyMode ? 80 : 96;
+        if (!on)
+        {
+            PwHalo.Opacity = 0;
+            if (_haloScale is not null) { _haloScale.ScaleX = 1; _haloScale.ScaleY = 1; }
+            PwWave1.Opacity = 0;
+            PwWave2.Opacity = 0;
+            ResetCountUp();
+        }
 
         PwBtn.Background = Res(on ? "PwOnBrush" : wait ? "PwWaitBrush" : "PwOffBrush");
-        PwBtn.BorderBrush = on ? new SolidColorBrush(Color.FromArgb(115, 255, 255, 255)) : Res("PwOffBorderBrush");
+        PwBtn.BorderBrush = Res(on ? "PwOnBorderBrush" : "PwOffBorderBrush");
         PwBtn.Content = Icons.Make("power", proxyMode ? 28 : 32, 2.35, on ? "PwOnIconBrush" : wait ? "TextBrush" : "PwIconBrush");
         ToolTip.SetTip(PwBtn, on ? "Выключить VPN" : wait ? "Отменить подключение" : "Подключиться");
 
@@ -663,6 +753,37 @@ public partial class MainWindow : Window
         AboutXray.Text = "Xray " + s.Xray;
     }
 
+    void ResetCountUp()
+    {
+        _lastLatTarget = -1;
+        _lastDownTarget = -1;
+        _lastUpTarget = -1;
+        _latAnimStart = -1;
+        _downAnimStart = -1;
+        _upAnimStart = -1;
+        _latCurrentVal = 0;
+        _downCurrentVal = 0;
+        _upCurrentVal = 0;
+        _latValTb = null;
+        _downValTb = null;
+        _upValTb = null;
+        _countUpActive = false;
+    }
+
+    string StartOrContinueCountUp(double newTarget, ref double lastTarget, ref double startVal, ref double currentVal, ref double animStart)
+    {
+        if (Math.Abs(newTarget - lastTarget) > 0.01)
+        {
+            startVal = lastTarget >= 0 ? currentVal : 0;
+            lastTarget = newTarget;
+            animStart = _animPhase;
+            _countUpActive = true;
+            UpdateAnimTimer();
+            return Math.Round(startVal).ToString(CultureInfo.InvariantCulture);
+        }
+        return Math.Round(animStart >= 0 ? currentVal : newTarget).ToString(CultureInfo.InvariantCulture);
+    }
+
     void RenderSmartTiles(UiState s)
     {
         var via = s.Test ? "прокси" : "VPN";
@@ -707,8 +828,22 @@ public partial class MainWindow : Window
             Spacing = 2,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var latText = s.Check.Ms > 0 ? s.Check.Ms.ToString() : (checking ? "…" : "—");
-        latVal.Children.Add(new TextBlock
+        string latText;
+        if (s.Check.Ms > 0)
+        {
+            double lastLat = _lastLatTarget;
+            _latTargetVal = s.Check.Ms;
+            latText = StartOrContinueCountUp(s.Check.Ms, ref lastLat, ref _latStartVal, ref _latCurrentVal, ref _latAnimStart);
+            _lastLatTarget = (long)lastLat;
+        }
+        else
+        {
+            _lastLatTarget = -1;
+            _latAnimStart = -1;
+            _latCurrentVal = 0;
+            latText = checking ? "…" : "—";
+        }
+        var latTb = new TextBlock
         {
             Text = latText,
             FontSize = 21,
@@ -717,7 +852,9 @@ public partial class MainWindow : Window
             Foreground = Res(s.Check.Ms > 0 ? "TextBrush" : "DimBrush"),
             VerticalAlignment = VerticalAlignment.Bottom,
             LineHeight = 22,
-        });
+        };
+        _latValTb = s.Check.Ms > 0 ? latTb : null;
+        latVal.Children.Add(latTb);
         if (s.Check.Ms > 0)
         {
             latVal.Children.Add(new TextBlock
@@ -779,6 +916,10 @@ public partial class MainWindow : Window
         var spdRoot = new Grid { Margin = new Thickness(12, 10, 12, 9) };
         if (speeding)
         {
+            _lastDownTarget = -1; _lastUpTarget = -1;
+            _downAnimStart = -1; _upAnimStart = -1;
+            _downValTb = null; _upValTb = null;
+
             spdRoot.RowDefinitions = RowDefinitions.Parse("Auto,*,Auto");
             Grid.SetRow(spdTop, 0);
             spdRoot.Children.Add(spdTop);
@@ -814,7 +955,7 @@ public partial class MainWindow : Window
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 2, 0, 0),
             };
-            var downCol = SpeedMetricCol("arrDownOpen", "AccBrush", s.Check.Down);
+            var downCol = SpeedMetricCol("arrDownOpen", "AccBrush", s.Check.Down, ref _lastDownTarget, ref _downStartVal, ref _downCurrentVal, ref _downTargetVal, ref _downAnimStart, out _downValTb);
             Grid.SetColumn(downCol, 0);
             cols.Children.Add(downCol);
 
@@ -822,7 +963,7 @@ public partial class MainWindow : Window
             Grid.SetColumn(sep, 1);
             cols.Children.Add(sep);
 
-            var upCol = SpeedMetricCol("arrUpOpen", "UpBrush", s.Check.Up);
+            var upCol = SpeedMetricCol("arrUpOpen", "UpBrush", s.Check.Up, ref _lastUpTarget, ref _upStartVal, ref _upCurrentVal, ref _upTargetVal, ref _upAnimStart, out _upValTb);
             upCol.Margin = new Thickness(6, 0, 0, 0);
             Grid.SetColumn(upCol, 2);
             cols.Children.Add(upCol);
@@ -832,6 +973,10 @@ public partial class MainWindow : Window
         }
         else
         {
+            _lastDownTarget = -1; _lastUpTarget = -1;
+            _downAnimStart = -1; _upAnimStart = -1;
+            _downValTb = null; _upValTb = null;
+
             spdRoot.RowDefinitions = RowDefinitions.Parse("Auto,*,Auto");
             Grid.SetRow(spdTop, 0);
             spdRoot.Children.Add(spdTop);
@@ -867,21 +1012,37 @@ public partial class MainWindow : Window
         ToolTip.SetTip(SpeedTileBtn, spdTip);
     }
 
-    Control SpeedMetricCol(string iconName, string brushKey, double value)
+    Control SpeedMetricCol(string iconName, string brushKey, double value,
+        ref double lastTarget, ref double startVal, ref double currentVal, ref double targetVal, ref double animStart, out TextBlock? valTb)
     {
         var sp = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         top.Children.Add(Icons.Make(iconName, 11, 1.9, brushKey));
-        top.Children.Add(new TextBlock
+        string text;
+        if (value >= 0)
         {
-            Text = value >= 0 ? Math.Round(value).ToString() : "—",
+            targetVal = value;
+            text = StartOrContinueCountUp(value, ref lastTarget, ref startVal, ref currentVal, ref animStart);
+        }
+        else
+        {
+            lastTarget = -1;
+            animStart = -1;
+            currentVal = 0;
+            text = "—";
+        }
+        var tb = new TextBlock
+        {
+            Text = text,
             FontSize = 16.5,
             FontWeight = FontWeight.SemiBold,
             LetterSpacing = -0.4,
             Foreground = Res(value >= 0 ? "TextBrush" : "DimBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             LineHeight = 18,
-        });
+        };
+        valTb = value >= 0 ? tb : null;
+        top.Children.Add(tb);
         sp.Children.Add(top);
         sp.Children.Add(new TextBlock
         {
@@ -894,37 +1055,96 @@ public partial class MainWindow : Window
         return sp;
     }
 
+    void PositionThumb(Grid grid, Border thumb, int index, bool animate)
+    {
+        double w = grid.Bounds.Width;
+        if (w <= 0) return;
+        double x = index * (w / 3.0);
+        var target = TransformOperations.Parse($"translateX({x.ToString("0.##", CultureInfo.InvariantCulture)}px)");
+        if (!animate)
+        {
+            var saved = thumb.Transitions;
+            thumb.Transitions = null;
+            thumb.RenderTransform = target;
+            Dispatcher.UIThread.Post(() => thumb.Transitions = saved, DispatcherPriority.Render);
+        }
+        else
+        {
+            thumb.RenderTransform = target;
+        }
+    }
+
     void RenderModes(UiState s)
     {
-        ModesGrid.Children.Clear();
-        for (int i = 0; i < s.Modes.Count && i < 3; i++)
+        if (_modeBtns.Count == 0 && s.Modes.Count > 0)
         {
-            var m = s.Modes[i];
-            var label = m.Key switch { "full" => "Всё", "ai" => "Только ИИ", _ => "Кроме РФ" };
-            var btn = new Button { Content = label };
-            btn.Classes.Add("segBtn");
-            if (m.Key == s.Mode) btn.Classes.Add("active");
-            var key = m.Key;
-            btn.Click += (_, _) => _app.Command("mode", new JsonObject { ["key"] = key });
-            Grid.SetColumn(btn, i * 2);
-            ModesGrid.Children.Add(btn);
+            for (int i = 0; i < s.Modes.Count && i < 3; i++)
+            {
+                var m = s.Modes[i];
+                var label = m.Key switch { "full" => "Всё", "ai" => "Только ИИ", _ => "Кроме РФ" };
+                var btn = new Button { Content = label };
+                btn.Classes.Add("segBtn");
+                var key = m.Key;
+                btn.Click += (_, _) => _app.Command("mode", new JsonObject { ["key"] = key });
+                Grid.SetColumn(btn, i);
+                ModesGrid.Children.Add(btn);
+                _modeBtns.Add((key, btn));
+            }
         }
+        int active = 0;
+        for (int i = 0; i < _modeBtns.Count; i++)
+        {
+            bool isAct = _modeBtns[i].Key == s.Mode;
+            if (isAct)
+            {
+                active = i;
+                _modeBtns[i].Btn.Classes.Add("active");
+            }
+            else
+            {
+                _modeBtns[i].Btn.Classes.Remove("active");
+            }
+        }
+        _activeModeIdx = active;
+        bool animate = _modeThumbPlaced && ModesGrid.Bounds.Width > 0;
+        PositionThumb(ModesGrid, ModeThumb, active, animate);
+        if (ModesGrid.Bounds.Width > 0) _modeThumbPlaced = true;
     }
 
     void RenderThemeSeg(UiState s)
     {
-        ThemeGrid.Children.Clear();
-        (string Key, string Label)[] themes = [("auto", "Как в Windows"), ("dark", "Тёмная"), ("light", "Светлая")];
-        for (int i = 0; i < themes.Length; i++)
+        if (_themeBtns.Count == 0)
         {
-            var (k, label) = themes[i];
-            var btn = new Button { Content = label };
-            btn.Classes.Add("segBtn");
-            if (s.Theme == k) btn.Classes.Add("active");
-            btn.Click += (_, _) => _app.Command("setTheme", new JsonObject { ["v"] = k });
-            Grid.SetColumn(btn, i * 2);
-            ThemeGrid.Children.Add(btn);
+            (string Key, string Label)[] themes = [("auto", "Как в Windows"), ("dark", "Тёмная"), ("light", "Светлая")];
+            for (int i = 0; i < themes.Length; i++)
+            {
+                var (k, label) = themes[i];
+                var btn = new Button { Content = label };
+                btn.Classes.Add("segBtn");
+                btn.Click += (_, _) => _app.Command("setTheme", new JsonObject { ["v"] = k });
+                Grid.SetColumn(btn, i);
+                ThemeGrid.Children.Add(btn);
+                _themeBtns.Add((k, btn));
+            }
         }
+        int active = 0;
+        for (int i = 0; i < _themeBtns.Count; i++)
+        {
+            bool isAct = _themeBtns[i].Key == s.Theme;
+            if (isAct)
+            {
+                active = i;
+                _themeBtns[i].Btn.Classes.Add("active");
+            }
+            else
+            {
+                _themeBtns[i].Btn.Classes.Remove("active");
+            }
+        }
+        _activeThemeIdx = active;
+        bool animate = _themeThumbPlaced && ThemeGrid.Bounds.Width > 0;
+        PositionThumb(ThemeGrid, ThemeThumb, active, animate);
+        if (ThemeGrid.Bounds.Width > 0) _themeThumbPlaced = true;
     }
 
     void RenderUpdateButton(UiState s)
@@ -974,13 +1194,32 @@ public partial class MainWindow : Window
         }
     }
 
-    static void SetToggle(Border track, Ellipse knob, bool on)
+    void SetToggle(Border track, Ellipse knob, bool on)
     {
-        track.Background = on
-            ? (Application.Current?.TryFindResource("AccBrush", out var a) == true && a is IBrush ab ? ab : Brushes.SeaGreen)
-            : (Application.Current?.TryFindResource("ToggleOffBrush", out var o) == true && o is IBrush ob ? ob : Brushes.Gray);
-        knob.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        knob.Margin = on ? new Thickness(0, 0, 3, 0) : new Thickness(3, 0, 0, 0);
+        track.Background = Res(on ? "AccFillBrush" : "ToggleOffBrush");
+        if (on) knob.Classes.Add("on");
+        else knob.Classes.Remove("on");
+    }
+
+    static string FormatGroupMeta(UiGroup g)
+    {
+        var okServers = g.All.Where(x => x.Ms is > 0).ToList();
+        bool hasAnyPing = g.All.Any(x => x.Ms is not null);
+        if (!hasAnyPing) return g.Subline;
+
+        var parts = new List<string> { $"{okServers.Count}/{g.All.Count} онлайн" };
+        var bar = g.Subline.IndexOf(" · ", StringComparison.Ordinal);
+        if (bar >= 0)
+        {
+            var extra = g.Subline[(bar + 3)..].Trim();
+            if (extra.Length > 0) parts.Add(extra);
+        }
+        if (okServers.Count > 0)
+        {
+            long minMs = okServers.Min(x => x.Ms!.Value);
+            parts.Add($"мин. {minMs} мс");
+        }
+        return string.Join(" · ", parts);
     }
 
     void RenderGroups(UiState s)
@@ -1002,7 +1241,7 @@ public partial class MainWindow : Window
             bool open = q.Length > 0 || !g.Collapsed;
             var card = new Border
             {
-                CornerRadius = new CornerRadius(22),
+                CornerRadius = new CornerRadius(20),
                 Background = Res("PanelBrush"),
                 BorderBrush = Res("Line2Brush"),
                 BorderThickness = new Thickness(1),
@@ -1011,165 +1250,314 @@ public partial class MainWindow : Window
             var innerPanel = new Panel();
             innerPanel.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(21),
+                CornerRadius = new CornerRadius(19),
                 Background = Res("PanelSheenBrush"),
                 IsHitTestVisible = false,
             });
-            var groupStack = new StackPanel { Margin = new Thickness(6), Spacing = 2 };
+            innerPanel.Children.Add(new Border
+            {
+                Height = 1,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(20, 0, 20, 0),
+                Background = Res("RimTopBrush"),
+                Opacity = 0.55,
+                IsHitTestVisible = false,
+            });
+            var groupStack = new StackPanel { Margin = new Thickness(8), Spacing = 0 };
 
-            // Заголовок группы
-            var hdrGrid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("Auto,12,*,Auto,Auto,Auto") };
+            // Заголовок группы (Вариант A: «Плитки телеметрии»)
+            var gid = g.Id;
+            var hdrOuter = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto") };
+
+            var hdrInfoGrid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("Auto,12,*") };
             var av = new Border
             {
-                Width = 34, Height = 34, CornerRadius = new CornerRadius(17),
-                Background = Res("AccBgBrush"), BorderBrush = Res("AccBorderBrush"), BorderThickness = new Thickness(1),
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(11),
+                Background = Res("TileBrush"),
+                BorderBrush = Res("LineBrush"),
+                BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
+                Child = new Panel
                 {
-                    Text = string.IsNullOrEmpty(g.Title) ? "?" : g.Title[..1].ToUpperInvariant(),
-                    FontWeight = FontWeight.SemiBold,
-                    Foreground = Res("AccTextBrush"),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = string.IsNullOrEmpty(g.Title) ? "?" : g.Title[..1].ToUpperInvariant(),
+                            FontSize = 14,
+                            FontWeight = FontWeight.SemiBold,
+                            Foreground = Res("TextBrush"),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        },
+                        new Border
+                        {
+                            Width = 5,
+                            Height = 5,
+                            CornerRadius = new CornerRadius(2.5),
+                            Background = Res("AccBrush"),
+                            BoxShadow = ResShadow("DotGlowAcc"),
+                            HorizontalAlignment = HorizontalAlignment.Right,
+                            VerticalAlignment = VerticalAlignment.Bottom,
+                            Margin = new Thickness(0, 0, 4, 4),
+                        }
+                    }
                 }
             };
             Grid.SetColumn(av, 0);
-            hdrGrid.Children.Add(av);
+            hdrInfoGrid.Children.Add(av);
 
             var gt = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            titleRow.Children.Add(new TextBlock { Text = g.Title, FontSize = 14.5, FontWeight = FontWeight.SemiBold, Foreground = Res("TextBrush") });
-            titleRow.Children.Add(new TextBlock { Text = g.All.Count.ToString(), FontSize = 12, FontWeight = FontWeight.Medium, Foreground = Res("MutedBrush"), VerticalAlignment = VerticalAlignment.Center });
-            gt.Children.Add(titleRow);
-            gt.Children.Add(new TextBlock { Text = g.Subline, FontSize = 12, FontWeight = FontWeight.Medium, Foreground = Res("MutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
-            if (g.Pinging)
+            titleRow.Children.Add(new TextBlock
             {
-                gt.Children.Add(new TextBlock { Text = "Проверяю задержку…", FontSize = 12, FontWeight = FontWeight.Medium, Foreground = Res("AccTextBrush") });
-            }
-            else if (!string.IsNullOrEmpty(g.PingInfo))
+                Text = g.Title,
+                FontSize = 14.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = Res("TextBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            titleRow.Children.Add(new Border
             {
-                var piText = new TextBlock
+                CornerRadius = new CornerRadius(6),
+                Background = Res("TileBrush"),
+                BorderBrush = Res("LineBrush"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
                 {
-                    Text = g.PingInfo,
-                    FontSize = 12,
+                    Text = g.All.Count.ToString(),
+                    FontSize = 11,
                     FontWeight = FontWeight.Medium,
                     Foreground = Res("MutedBrush"),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                };
-                if (!string.IsNullOrEmpty(g.PingMore))
-                {
-                    ToolTip.SetTip(piText, g.PingMore);
-                    piText.PointerPressed += (_, e) => { e.Handled = true; Toast(g.PingMore); };
+                    LineHeight = 16,
                 }
-                gt.Children.Add(piText);
-            }
-            Grid.SetColumn(gt, 2);
-            hdrGrid.Children.Add(gt);
+            });
+            gt.Children.Add(titleRow);
 
-            var gid = g.Id;
-            var pingBtn = new Button { Content = Icons.Make("gauge", 18, 1.9, g.Pinging ? "AccTextBrush" : "MutedBrush") };
-            pingBtn.Classes.Add("groupIconBtn");
+            var metaText = g.Pinging ? "Проверяю задержку…" : FormatGroupMeta(g);
+            var metaTb = new TextBlock
+            {
+                Text = metaText,
+                FontSize = 12,
+                FontWeight = g.Pinging ? FontWeight.Medium : FontWeight.Normal,
+                Foreground = Res(g.Pinging ? "AccTextBrush" : "MutedBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            if (!g.Pinging && !string.IsNullOrEmpty(g.PingMore))
+            {
+                ToolTip.SetTip(metaTb, g.PingMore);
+                metaTb.PointerPressed += (_, e) => { e.Handled = true; Toast(g.PingMore); };
+            }
+            gt.Children.Add(metaTb);
+            Grid.SetColumn(gt, 2);
+            hdrInfoGrid.Children.Add(gt);
+
+            var hdrBtn = new Button { Content = hdrInfoGrid };
+            hdrBtn.Classes.Add("groupHeaderBtn");
+            hdrBtn.Click += (_, _) => _app.Command("toggleGroup", new JsonObject { ["id"] = gid });
+            Grid.SetColumn(hdrBtn, 0);
+            hdrOuter.Children.Add(hdrBtn);
+
+            // Единая матовая капсула [спидометр | ⋯ | ⌄]
+            var pillRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var pingBtn = new Button { Content = Icons.Make("gauge", 15, 1.8, g.Pinging ? "AccTextBrush" : "MutedBrush") };
+            pingBtn.Classes.Add("hdrPillBtn");
             ToolTip.SetTip(pingBtn, $"Проверить задержку только группы «{g.Title}»");
             pingBtn.Click += (_, _) => _app.Command("pingGroup", new JsonObject { ["id"] = gid });
-            Grid.SetColumn(pingBtn, 3);
-            hdrGrid.Children.Add(pingBtn);
+            pillRow.Children.Add(pingBtn);
 
-            var dotsBtn = new Button { Content = Icons.Make("dots", 18, 1.9, "MutedBrush", fillDots: true) };
-            dotsBtn.Classes.Add("groupIconBtn");
+            pillRow.Children.Add(new Border { Width = 1, Height = 16, Background = Res("LineBrush"), VerticalAlignment = VerticalAlignment.Center });
+
+            var dotsBtn = new Button { Content = Icons.Make("dots", 15, 1.8, "MutedBrush", fillDots: true) };
+            dotsBtn.Classes.Add("hdrPillBtn");
             ToolTip.SetTip(dotsBtn, "Действия с группой");
             dotsBtn.Click += (_, _) => ShowGroupMenu(dotsBtn, g);
-            Grid.SetColumn(dotsBtn, 4);
-            hdrGrid.Children.Add(dotsBtn);
+            pillRow.Children.Add(dotsBtn);
 
-            var chevIcon = Icons.Make("chev", 18, 1.9, "MutedBrush");
+            pillRow.Children.Add(new Border { Width = 1, Height = 16, Background = Res("LineBrush"), VerticalAlignment = VerticalAlignment.Center });
+
+            var chevIcon = Icons.Make("chev", 15, 1.85, "MutedBrush");
             if (open)
             {
                 chevIcon.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
                 chevIcon.RenderTransform = new RotateTransform(90);
             }
-            var chevHost = new Border { Width = 34, Height = 34, Child = chevIcon };
-            Grid.SetColumn(chevHost, 5);
-            hdrGrid.Children.Add(chevHost);
+            var chevBtn = new Button { Content = chevIcon };
+            chevBtn.Classes.Add("hdrPillBtn");
+            ToolTip.SetTip(chevBtn, open ? "Свернуть группу" : "Развернуть группу");
+            chevBtn.Click += (_, _) => _app.Command("toggleGroup", new JsonObject { ["id"] = gid });
+            pillRow.Children.Add(chevBtn);
 
-            var hdrBtn = new Button { Content = hdrGrid };
-            hdrBtn.Classes.Add("groupHeaderBtn");
-            hdrBtn.Click += (_, _) => _app.Command("toggleGroup", new JsonObject { ["id"] = gid });
-            groupStack.Children.Add(hdrBtn);
+            var hdrPill = new Border
+            {
+                Margin = new Thickness(8, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = pillRow,
+            };
+            hdrPill.Classes.Add("hdrPillGroup");
+            Grid.SetColumn(hdrPill, 1);
+            hdrOuter.Children.Add(hdrPill);
+
+            groupStack.Children.Add(hdrOuter);
 
             if (open)
             {
                 groupStack.Children.Add(new Border
                 {
                     Height = 1,
-                    Background = Res("LineBrush"),
-                    Margin = new Thickness(12, 2, 12, 4),
+                    Background = Res("LineSoftBrush"),
+                    Margin = new Thickness(10, 2, 10, 6),
                 });
 
+                var rowsPanel = new StackPanel { Spacing = 4, Margin = new Thickness(2, 0, 2, 2) };
                 foreach (var srv in list)
                 {
-                    var rowGrid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("30,12,*,Auto,Auto") };
-                    var flag = new FlagBadge(srv.Flag, 22, 16);
+                    bool isActive = srv.Sel || srv.Connected;
+                    var rowGrid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("26,12,*,Auto,Auto") };
+                    var flag = new FlagBadge(srv.Flag, 20, 14);
                     Grid.SetColumn(flag, 0);
                     rowGrid.Children.Add(flag);
 
-                    var sn = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-                    sn.Children.Add(new TextBlock { Text = srv.Name, FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = Res("TextBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
-                    sn.Children.Add(new TextBlock { Text = srv.Desc, FontSize = 12, Foreground = Res("MutedBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
+                    var sn = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+                    sn.Children.Add(new TextBlock
+                    {
+                        Text = srv.Name,
+                        FontSize = 14,
+                        FontWeight = isActive ? FontWeight.SemiBold : FontWeight.Medium,
+                        Foreground = Res("TextBrush"),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    });
+                    sn.Children.Add(new TextBlock
+                    {
+                        Text = srv.Desc,
+                        FontSize = 12,
+                        Foreground = Res("MutedBrush"),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    });
                     Grid.SetColumn(sn, 2);
                     rowGrid.Children.Add(sn);
 
                     if (srv.Connected)
                     {
-                        var badge = new Border
+                        var connStack = new StackPanel
                         {
-                            CornerRadius = new CornerRadius(999),
-                            Background = Res("BadgeBgBrush"),
-                            BorderBrush = Res("AccBorderBrush"),
-                            BorderThickness = new Thickness(1),
-                            Padding = new Thickness(9, 3),
-                            Margin = new Thickness(0, 0, 8, 0),
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 12,
+                            Margin = new Thickness(0, 0, 12, 0),
                             VerticalAlignment = VerticalAlignment.Center,
-                            Child = new StackPanel
+                        };
+                        connStack.Children.Add(new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Spacing = 6,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Children =
                             {
-                                Orientation = Orientation.Horizontal,
-                                Spacing = 5,
-                                Children =
+                                new Border
                                 {
-                                    new Ellipse { Width = 6, Height = 6, Fill = Res("AccBrush"), VerticalAlignment = VerticalAlignment.Center },
-                                    new TextBlock { Text = "Подключён", FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Res("AccTextBrush") }
+                                    Width = 6,
+                                    Height = 6,
+                                    CornerRadius = new CornerRadius(3),
+                                    Background = Res("AccBrush"),
+                                    BoxShadow = ResShadow("DotGlowAcc"),
+                                    VerticalAlignment = VerticalAlignment.Center,
+                                },
+                                new TextBlock
+                                {
+                                    Text = "Подключён",
+                                    FontSize = 11.5,
+                                    FontWeight = FontWeight.Medium,
+                                    Foreground = Res("TextSoftBrush"),
+                                    VerticalAlignment = VerticalAlignment.Center,
                                 }
                             }
-                        };
-                        Grid.SetColumn(badge, 3);
-                        rowGrid.Children.Add(badge);
+                        });
+                        connStack.Children.Add(new Border
+                        {
+                            Width = 1,
+                            Height = 22,
+                            Background = Res("LineBrush"),
+                            VerticalAlignment = VerticalAlignment.Center,
+                        });
+                        Grid.SetColumn(connStack, 3);
+                        rowGrid.Children.Add(connStack);
                     }
 
                     bool old = srv.Age is > 30;
-                    string msText = srv.Ms is null ? "—" : srv.Ms < 0 ? "не ответил" : $"{srv.Ms} мс";
-                    string msBrushKey = srv.Ms is null ? "DimBrush"
+                    string numText = srv.Ms is null ? "—" : srv.Ms < 0 ? "Нет" : srv.Ms.ToString()!;
+                    bool hasMs = srv.Ms is > 0;
+                    string dotBrushKey = srv.Ms is null ? "DimBrush"
                         : srv.Ms < 0 ? "ErrBrush"
-                        : srv.Ms < 300 ? "AccTextBrush"
+                        : srv.Ms < 300 ? "AccBrush"
                         : srv.Ms < 800 ? "WarnBrush" : "ErrBrush";
-                    var msTb = new TextBlock
+                    string? dotGlowKey = srv.Ms is null ? null
+                        : srv.Ms < 0 ? "DotGlowErr"
+                        : srv.Ms < 300 ? "DotGlowAcc"
+                        : srv.Ms < 800 ? "DotGlowWarn" : "DotGlowErr";
+
+                    var pingNumStack = new StackPanel
                     {
-                        Text = msText,
-                        FontSize = 13,
-                        FontWeight = FontWeight.SemiBold,
-                        Foreground = Res(msBrushKey),
-                        Opacity = old ? 0.55 : 1.0,
-                        MinWidth = 72,
-                        TextAlignment = TextAlignment.Right,
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 2.5,
                         VerticalAlignment = VerticalAlignment.Center,
                     };
-                    ToolTip.SetTip(msTb, srv.Ms is null
+                    pingNumStack.Children.Add(new TextBlock
+                    {
+                        Text = numText,
+                        FontSize = hasMs ? 16 : 13,
+                        FontWeight = hasMs ? FontWeight.SemiBold : FontWeight.Medium,
+                        Foreground = Res(isActive && hasMs ? "TextBrush" : hasMs ? "TextSoftBrush" : "MutedBrush"),
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        LineHeight = 18,
+                    });
+                    if (hasMs)
+                    {
+                        pingNumStack.Children.Add(new TextBlock
+                        {
+                            Text = "мс",
+                            FontSize = 10.5,
+                            FontWeight = FontWeight.Medium,
+                            Foreground = Res("DimBrush"),
+                            VerticalAlignment = VerticalAlignment.Bottom,
+                            Margin = new Thickness(0, 0, 0, 1.5),
+                        });
+                    }
+
+                    var pingDot = new Border
+                    {
+                        Width = 6,
+                        Height = 6,
+                        CornerRadius = new CornerRadius(3),
+                        Background = Res(dotBrushKey),
+                        Opacity = isActive || srv.Ms is null ? (srv.Ms is null ? 0.7 : 1.0) : 0.85,
+                        BoxShadow = isActive && dotGlowKey is not null ? ResShadow(dotGlowKey) : default,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+
+                    var pingBlock = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 7,
+                        MinWidth = 74,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Opacity = old ? 0.55 : 1.0,
+                    };
+                    pingBlock.Children.Add(pingNumStack);
+                    pingBlock.Children.Add(pingDot);
+                    ToolTip.SetTip(pingBlock, srv.Ms is null
                         ? "Задержку этого сервера ещё не проверяли"
                         : $"Последняя проверка сервера: {(srv.Age is < 1 ? "только что" : $"{srv.Age} мин назад")}");
-                    Grid.SetColumn(msTb, 4);
-                    rowGrid.Children.Add(msTb);
+                    Grid.SetColumn(pingBlock, 4);
+                    rowGrid.Children.Add(pingBlock);
 
                     var btn = new Button { Content = rowGrid };
                     btn.Classes.Add("srvRow");
-                    if (srv.Sel) btn.Classes.Add("sel");
+                    if (isActive) btn.Classes.Add("sel");
                     int idx = _rowsFlat.Count;
                     if (idx == _focusIdx) btn.Classes.Add("focus");
                     _rowsFlat.Add((srv.Link, g.Id, btn));
@@ -1185,8 +1573,9 @@ public partial class MainWindow : Window
                             ShowServerMenu(btn, e.GetPosition(RootPanel), g, srv, idx);
                         }
                     };
-                    groupStack.Children.Add(btn);
+                    rowsPanel.Children.Add(btn);
                 }
+                groupStack.Children.Add(rowsPanel);
             }
 
             innerPanel.Children.Add(groupStack);
@@ -1219,7 +1608,7 @@ public partial class MainWindow : Window
     {
         var card = new Border
         {
-            CornerRadius = new CornerRadius(22),
+            CornerRadius = new CornerRadius(20),
             Background = Res("PanelBrush"),
             BorderBrush = Res("Line2Brush"),
             BorderThickness = new Thickness(1),
@@ -1310,8 +1699,11 @@ public partial class MainWindow : Window
         double x = Math.Max(8, Math.Min(anchor.X, RootPanel.Bounds.Width - mw - 8));
         double y = Math.Max(8, Math.Min(anchor.Y, RootPanel.Bounds.Height - mh - 8));
         MenuPopup.Margin = new Thickness(x, y, 0, 0);
+        _overlayGen++;
         Veil.Background = Res("VeilLightBrush");
+        Veil.IsHitTestVisible = true;
         Veil.IsVisible = true;
+        Veil.Classes.Add("open");
         MenuPopup.IsVisible = true;
     }
 
@@ -1385,13 +1777,14 @@ public partial class MainWindow : Window
         ShowMenu(items, pos);
     }
 
+    Border[] AllDialogs => [DlgAdd, DlgAsk, DlgConfirm, DlgSettings, DlgStats, DlgLog, DlgAbout, DlgRoute];
+
     void OpenDlg(string id)
     {
-        CloseAll();
+        _overlayGen++;
         _openDlg = id;
-        Veil.Background = Res("VeilBrush");
-        Veil.IsVisible = true;
-        Control? dlg = id switch
+        MenuPopup.IsVisible = false;
+        Border? dlg = id switch
         {
             "add" => DlgAdd,
             "ask" => DlgAsk,
@@ -1403,7 +1796,23 @@ public partial class MainWindow : Window
             "route" => DlgRoute,
             _ => null,
         };
+        foreach (var d in AllDialogs)
+        {
+            if (d != dlg)
+            {
+                d.Classes.Remove("open");
+                d.IsVisible = false;
+            }
+        }
+        Veil.Background = Res("VeilBrush");
+        Veil.IsHitTestVisible = true;
+        Veil.IsVisible = true;
         if (dlg is not null) dlg.IsVisible = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Veil.Classes.Add("open");
+            dlg?.Classes.Add("open");
+        }, DispatcherPriority.Render);
     }
 
     void Ask(string title, string value, string watermark, Action<string> cb)
@@ -1437,17 +1846,20 @@ public partial class MainWindow : Window
 
     void CloseAll()
     {
+        int gen = ++_overlayGen;
         _openDlg = null;
-        Veil.IsVisible = false;
         MenuPopup.IsVisible = false;
-        DlgAdd.IsVisible = false;
-        DlgAsk.IsVisible = false;
-        DlgConfirm.IsVisible = false;
-        DlgSettings.IsVisible = false;
-        DlgStats.IsVisible = false;
-        DlgLog.IsVisible = false;
-        DlgAbout.IsVisible = false;
-        DlgRoute.IsVisible = false;
+        Veil.IsHitTestVisible = false;
+        Veil.Classes.Remove("open");
+        foreach (var d in AllDialogs)
+            d.Classes.Remove("open");
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (gen != _overlayGen) return;
+            Veil.IsVisible = false;
+            foreach (var d in AllDialogs)
+                d.IsVisible = false;
+        }, TimeSpan.FromMilliseconds(220));
     }
 
     // ==================== Обработчики событий UI ====================

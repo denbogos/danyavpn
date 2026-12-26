@@ -6,7 +6,7 @@
 
 **Универсальный VPN-клиент для Windows и Android на базе Xray-core**
 
-[![Windows 2.4.1](https://img.shields.io/badge/Windows-2.4.1-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
+[![Windows 2.4.2](https://img.shields.io/badge/Windows-2.4.2-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
 [![Android 2.3.0](https://img.shields.io/badge/Android-2.3.0-3DE4AF?style=flat-square&logo=android&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
 [![Xray-core 26.12.22](https://img.shields.io/badge/Xray--core-26.12.22-6366F1?style=flat-square)](https://github.com/XTLS/Xray-core)
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-3B82F6?style=flat-square)](LICENSE)
@@ -101,7 +101,7 @@ flowchart TD
 ## Быстрый старт за 30 секунд
 
 1. Скачайте файл из [Releases → Latest](https://github.com/denbogos/danyavpn/releases/latest):
-   - **Windows 10/11 (x64):** `DanyaVPN-Setup-2.4.1-public.exe` (**95,5 МБ**, без WebView2, установка с автозапуском без UAC) или `DanyaVPN-Portable-2.4.1-public-win-x64.zip` (**95,4 МБ**, без установки).
+   - **Windows 10/11 (x64):** `DanyaVPN-Setup-2.4.2-public.exe` (**95,5 МБ**, без WebView2, установка с автозапуском без UAC) или `DanyaVPN-Portable-2.4.2-public-win-x64.zip` (**95,5 МБ**, без установки).
    - **Android 8+ (arm64-v8a):** `DanyaVPN-2.3.0-public.apk`.
 2. Нажмите **«Добавить»** и вставьте ссылку/подписку (или импортируйте файл YAML/JSON/TXT).
 3. Выберите режим маршрутизации («Только ИИ», «Кроме РФ» или «Всё») и нажмите кнопку включения.

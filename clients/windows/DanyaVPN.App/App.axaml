@@ -20,11 +20,11 @@
     </Style>
 
     <Style Selector="Button.dvBtn">
-      <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Line2Brush}" />
+      <Setter Property="Background" Value="{DynamicResource TileBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="CornerRadius" Value="19" />
       <Setter Property="Height" Value="38" />
       <Setter Property="Padding" Value="14,0" />
       <Setter Property="FontFamily" Value="{StaticResource InterFont}" />
@@ -33,11 +33,22 @@
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+      <Setter Property="RenderTransform" Value="scale(1)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+        </Transitions>
+      </Setter>
     </Style>
     <Style Selector="Button.dvBtn:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
+      <Setter Property="Background" Value="{DynamicResource TileHoverBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.dvBtn:pressed">
+      <Setter Property="RenderTransform" Value="scale(0.96)" />
     </Style>
     <Style Selector="Button.dvBtn:pressed /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
@@ -50,6 +61,7 @@
     </Style>
     <Style Selector="Button.dvBtn.icon">
       <Setter Property="Width" Value="38" />
+      <Setter Property="CornerRadius" Value="19" />
       <Setter Property="Padding" Value="0" />
     </Style>
     <Style Selector="Button.dvBtn.acc">
@@ -62,6 +74,27 @@
       <Setter Property="Background" Value="{DynamicResource AccBgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource AccTextBrush}" />
+    </Style>
+
+    <Style Selector="Button.pwBtn">
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+      <Setter Property="RenderTransform" Value="scale(1)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button.pwBtn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{TemplateBinding Background}" />
+      <Setter Property="BorderBrush" Value="{TemplateBinding BorderBrush}" />
+    </Style>
+    <Style Selector="Button.pwBtn:pressed">
+      <Setter Property="RenderTransform" Value="scale(0.94)" />
+    </Style>
+    <Style Selector="Button.pwBtn:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{TemplateBinding Background}" />
+      <Setter Property="BorderBrush" Value="{TemplateBinding BorderBrush}" />
     </Style>
 
     <Style Selector="Button.winCtrl">
@@ -100,7 +133,7 @@
     <Style Selector="Button.menuItem">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="CornerRadius" Value="9" />
       <Setter Property="Padding" Value="12,9" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
@@ -139,26 +172,37 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="15" />
+      <Setter Property="CornerRadius" Value="12" />
       <Setter Property="MinHeight" Value="58" />
       <Setter Property="Padding" Value="12,8,14,8" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+      <Setter Property="RenderTransform" Value="scale(1)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+        </Transitions>
+      </Setter>
     </Style>
     <Style Selector="Button.srvRow:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
-      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Background" Value="{DynamicResource TileBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+    </Style>
+    <Style Selector="Button.srvRow:pressed">
+      <Setter Property="RenderTransform" Value="scale(0.988)" />
     </Style>
     <Style Selector="Button.srvRow.focus /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
     </Style>
     <Style Selector="Button.srvRow.sel">
-      <Setter Property="Background" Value="{DynamicResource AccBgBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+      <Setter Property="Background" Value="{DynamicResource AccTintBgBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AccTintBorderBrush}" />
     </Style>
     <Style Selector="Button.srvRow.sel:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource AccBgBrush}" />
+      <Setter Property="Background" Value="{DynamicResource AccTintBgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
     </Style>
 
@@ -177,20 +221,31 @@
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Foreground" Duration="0:0:0.18" />
+        </Transitions>
+      </Setter>
     </Style>
     <Style Selector="Button.segBtn:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.segBtn:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     </Style>
     <Style Selector="Button.segBtn.active">
-      <Setter Property="Background" Value="{DynamicResource AccBgBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.segBtn.active:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource AccBgBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     </Style>
 
@@ -233,7 +288,7 @@
       <Setter Property="Background" Value="{DynamicResource InputBgBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Line2Brush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Height" Value="42" />
       <Setter Property="Padding" Value="14,0" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
@@ -251,13 +306,43 @@
     <Style Selector="Button.groupHeaderBtn">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="16" />
-      <Setter Property="Padding" Value="10,9,8,9" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="8,7,6,8" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.groupHeaderBtn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.groupHeaderBtn:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+
+    <Style Selector="Border.hdrPillGroup">
+      <Setter Property="Height" Value="32" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Background" Value="{DynamicResource TileBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+
+    <Style Selector="Button.hdrPillBtn">
+      <Setter Property="Width" Value="34" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.hdrPillBtn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="Button.hdrPillBtn:pressed /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
     </Style>
 
@@ -280,7 +365,7 @@
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="17" />
+      <Setter Property="CornerRadius" Value="14" />
       <Setter Property="Padding" Value="13" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -295,16 +380,27 @@
       <Setter Property="Background" Value="{DynamicResource TileBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="15" />
+      <Setter Property="CornerRadius" Value="13" />
       <Setter Property="Padding" Value="0" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="VerticalContentAlignment" Value="Stretch" />
       <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+      <Setter Property="RenderTransform" Value="scale(1)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+        </Transitions>
+      </Setter>
     </Style>
     <Style Selector="Button.smartTile:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource TileHoverBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+    </Style>
+    <Style Selector="Button.smartTile:pressed">
+      <Setter Property="RenderTransform" Value="scale(0.975)" />
     </Style>
     <Style Selector="Button.smartTile:pressed /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
@@ -313,6 +409,72 @@
     <Style Selector="Button.smartTile:disabled">
       <Setter Property="Opacity" Value="0.65" />
       <Setter Property="Cursor" Value="Arrow" />
+    </Style>
+
+    <Style Selector="Border.dvVeil">
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.20" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.dvVeil.open">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+
+    <Style Selector="Border.dvDialog">
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="RenderTransform" Value="scale(0.96) translateY(6px)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.dvDialog.open">
+      <Setter Property="Opacity" Value="1" />
+      <Setter Property="RenderTransform" Value="scale(1) translateY(0px)" />
+    </Style>
+
+    <Style Selector="Border.dvToast">
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="RenderTransform" Value="translateY(10px)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.dvToast.open">
+      <Setter Property="Opacity" Value="1" />
+      <Setter Property="RenderTransform" Value="translateY(0px)" />
+    </Style>
+
+    <Style Selector="Border.toggleTrack">
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.18" />
+        </Transitions>
+      </Setter>
+    </Style>
+
+    <Style Selector="Ellipse.toggleKnob">
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="Margin" Value="3,0,0,0" />
+      <Setter Property="RenderTransform" Value="translateX(0px)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.20" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Ellipse.toggleKnob.on">
+      <Setter Property="RenderTransform" Value="translateX(18px)" />
     </Style>
   </Application.Styles>
 </Application>

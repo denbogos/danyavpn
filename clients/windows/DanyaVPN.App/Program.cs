@@ -16,7 +16,7 @@ static class Program
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion?.Split('+')[0]
         ?? typeof(Program).Assembly.GetName().Version?.ToString(3)
-        ?? "2.4.1";
+        ?? "2.4.2";
 
     [STAThread]
     static int Main(string[] args)
@@ -63,6 +63,23 @@ static class Program
         if (args.Length == 2 && args[0] == "--apply-ota" && int.TryParse(args[1], out var parent))
             return WindowsUpdate.Apply(parent);
         var s = AppSettings.Load();
+        if (args.Length == 2 && args[0] == "--pair-remote")
+        {
+            try
+            {
+                var token = PcRemoteAgent.PairAsync(s, args[1]).GetAwaiter().GetResult();
+                s.RemoteToken = token;
+                s.Save();
+                Console.WriteLine("ПК успешно привязан к серверу DanyaVPN.");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                PcRemoteAgent.LogLine($"pair-remote error: {ex.Message}");
+                Console.Error.WriteLine("Ошибка привязки: " + ex.Message);
+                return 1;
+            }
+        }
         if (args.Length >= 3 && args[0] == "--config")
         {
             s.Mode = args[1];

@@ -38,7 +38,7 @@
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Stretch">
             <Button x:Name="UpdBtn" Classes="dvBtn icon" VerticalAlignment="Center"
                     MaxWidth="240" Click="OnUpdClick" />
-            <Button x:Name="AddBtn" Classes="dvBtn acc" VerticalAlignment="Center"
+            <Button x:Name="AddBtn" Classes="dvBtn" VerticalAlignment="Center"
                     Click="OnAddBtnClick">
               <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
                 <ContentControl x:Name="AddIconHost" Width="18" Height="18" />
@@ -73,22 +73,27 @@
                       VerticalScrollBarVisibility="Auto" Padding="8,6,8,14">
           <StackPanel Spacing="12">
             <!-- Карточка подключения -->
-            <Border x:Name="ConnCard" CornerRadius="22"
+            <Border x:Name="ConnCard" CornerRadius="20"
                     Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
                     BoxShadow="{DynamicResource CardShadow}">
               <Panel>
-                <Border CornerRadius="21" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
+                <Border CornerRadius="19" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
                 <Border Height="1" VerticalAlignment="Top" Margin="20,0,20,0"
-                        Background="{DynamicResource RimTopBrush}" Opacity="0.65" IsHitTestVisible="False" />
+                        Background="{DynamicResource RimTopBrush}" Opacity="0.55" IsHitTestVisible="False" />
                 <StackPanel x:Name="ConnContent" Margin="16,15,16,14" Spacing="0">
-                  <!-- Кнопка питания с кольцами и спиннером -->
+                  <!-- Кнопка питания с дыханием ореола и спиннером -->
                   <Grid x:Name="PwWrap" Width="108" Height="108" HorizontalAlignment="Center" Margin="0,2,0,8" ClipToBounds="False">
+                    <Ellipse x:Name="PwHalo" Width="96" Height="96"
+                             Fill="{DynamicResource PwHaloBrush}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Opacity="0" IsHitTestVisible="False"
+                             RenderTransformOrigin="0.5,0.5" />
                     <Ellipse x:Name="PwWave1" Margin="8" Stroke="{DynamicResource AccBrush}"
-                             StrokeThickness="1.5" Opacity="0" IsHitTestVisible="False"
+                             StrokeThickness="1.5" Opacity="0" IsVisible="False" IsHitTestVisible="False"
                              RenderTransformOrigin="0.5,0.5" />
                     <Ellipse x:Name="PwWave2" Margin="8" Stroke="{DynamicResource AccBrush}"
-                             StrokeThickness="1.5" Opacity="0" IsHitTestVisible="False"
+                             StrokeThickness="1.5" Opacity="0" IsVisible="False" IsHitTestVisible="False"
                              RenderTransformOrigin="0.5,0.5" />
                     <Canvas x:Name="PwSpinner" Width="108" Height="108" IsVisible="False"
                             IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
@@ -98,7 +103,7 @@
                     <Border x:Name="PwBtnShadow" Width="92" Height="92" CornerRadius="46"
                             HorizontalAlignment="Center" VerticalAlignment="Center"
                             BoxShadow="{DynamicResource PwShadow}">
-                      <Button x:Name="PwBtn" Width="92" Height="92" CornerRadius="46"
+                      <Button x:Name="PwBtn" Classes="pwBtn" Width="92" Height="92" CornerRadius="46"
                               Padding="0" BorderThickness="1" Cursor="Hand"
                               HorizontalAlignment="Center" VerticalAlignment="Center"
                               HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
@@ -167,20 +172,20 @@
             </Border>
 
             <!-- Карточка маршрутизации -->
-            <Border CornerRadius="22"
+            <Border CornerRadius="20"
                     Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
                     BoxShadow="{DynamicResource CardShadow}">
               <Panel>
-                <Border CornerRadius="21" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
+                <Border CornerRadius="19" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
                 <Border Height="1" VerticalAlignment="Top" Margin="20,0,20,0"
-                        Background="{DynamicResource RimTopBrush}" Opacity="0.65" IsHitTestVisible="False" />
+                        Background="{DynamicResource RimTopBrush}" Opacity="0.55" IsHitTestVisible="False" />
                 <StackPanel Margin="15,12,15,11" Spacing="0">
                   <Grid ColumnDefinitions="*,8,Auto" Margin="2,0,0,8">
                     <TextBlock Grid.Column="0" Text="Что идёт через VPN"
                                FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap"
                                Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                    <Border Grid.Column="2" CornerRadius="7" Padding="7,3" MaxWidth="168"
+                    <Border Grid.Column="2" CornerRadius="999" Padding="9,3" MaxWidth="168"
                             Background="{DynamicResource HoverBrush}"
                             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
                             VerticalAlignment="Center">
@@ -194,7 +199,18 @@
                   <Border CornerRadius="13" Padding="3"
                           Background="{DynamicResource SegBgBrush}"
                           BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1">
-                    <Grid x:Name="ModesGrid" ColumnDefinitions="*,2,*,2,*" />
+                    <Grid x:Name="ModesGrid" ColumnDefinitions="*,*,*">
+                      <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="10"
+                              Background="{DynamicResource AccBgBrush}"
+                              BorderBrush="{DynamicResource AccBorderBrush}" BorderThickness="1"
+                              IsHitTestVisible="False" RenderTransform="translateX(0px)">
+                        <Border.Transitions>
+                          <Transitions>
+                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.24" Easing="CubicEaseOut" />
+                          </Transitions>
+                        </Border.Transitions>
+                      </Border>
+                    </Grid>
                   </Border>
 
                   <!-- Описание режима + кнопка (i) -->
@@ -233,15 +249,15 @@
                        Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
 
             <!-- Поле поиска -->
-            <Border Grid.Column="2" x:Name="SearchBorder" Height="38" CornerRadius="13"
-                    Background="{DynamicResource PanelBrush}"
-                    BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
+            <Border Grid.Column="2" x:Name="SearchBorder" Height="38" CornerRadius="19"
+                    Background="{DynamicResource TileBrush}"
+                    BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                     Padding="12,0">
               <Grid ColumnDefinitions="Auto,8,*,Auto">
                 <ContentControl Grid.Column="0" x:Name="SearchIconHost" Width="17" Height="17" VerticalAlignment="Center" />
                 <TextBox Grid.Column="2" x:Name="SearchBox" Classes="cleanBox" Watermark="Поиск"
                          TextChanged="OnSearchChanged" />
-                <Border Grid.Column="3" x:Name="SearchHint" CornerRadius="6" Padding="6,1"
+                <Border Grid.Column="3" x:Name="SearchHint" CornerRadius="8" Padding="6,1"
                         BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
                         VerticalAlignment="Center" Margin="6,0,0,0">
                   <TextBlock Text="Ctrl F" FontSize="11" FontWeight="SemiBold"
@@ -267,13 +283,13 @@
     </Grid>
 
     <!-- Слой затемнения / перехвата клика для меню и диалогов -->
-    <Border x:Name="Veil" IsVisible="False" Background="{DynamicResource VeilBrush}"
+    <Border x:Name="Veil" Classes="dvVeil" IsVisible="False" Background="{DynamicResource VeilBrush}"
             PointerPressed="OnVeilPressed" />
 
     <!-- Выпадающее/контекстное меню -->
     <Border x:Name="MenuPopup" IsVisible="False" MinWidth="230" MaxWidth="340"
             HorizontalAlignment="Left" VerticalAlignment="Top"
-            CornerRadius="15" Padding="6"
+            CornerRadius="14" Padding="6"
             Background="{DynamicResource MenuBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -283,9 +299,9 @@
     <!-- ==================== МОДАЛЬНЫЕ ДИАЛОГИ ==================== -->
 
     <!-- 1. Добавить сервер -->
-    <Border x:Name="DlgAdd" IsVisible="False" Width="520" MaxWidth="900"
+    <Border x:Name="DlgAdd" Classes="dvDialog" IsVisible="False" Width="520" MaxWidth="900"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            CornerRadius="24" Padding="20"
+            CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -343,9 +359,9 @@
     </Border>
 
     <!-- 2. Диалог ввода строки -->
-    <Border x:Name="DlgAsk" IsVisible="False" Width="520"
+    <Border x:Name="DlgAsk" Classes="dvDialog" IsVisible="False" Width="520"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            CornerRadius="24" Padding="20"
+            CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -361,9 +377,9 @@
     </Border>
 
     <!-- 3. Диалог подтверждения -->
-    <Border x:Name="DlgConfirm" IsVisible="False" Width="460"
+    <Border x:Name="DlgConfirm" Classes="dvDialog" IsVisible="False" Width="460"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            CornerRadius="24" Padding="20"
+            CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -381,9 +397,9 @@
     </Border>
 
     <!-- 4. Настройки -->
-    <Border x:Name="DlgSettings" IsVisible="False" Width="520" MaxHeight="600"
+    <Border x:Name="DlgSettings" Classes="dvDialog" IsVisible="False" Width="520" MaxHeight="600"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            CornerRadius="24" Padding="20"
+            CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -400,7 +416,7 @@
             <!-- Защита и система -->
             <TextBlock Text="Защита и система" FontSize="11.5" FontWeight="SemiBold"
                        Foreground="{DynamicResource AccTextBrush}" Margin="4,2,4,6" />
-            <Border CornerRadius="16" Background="{DynamicResource HoverBrush}"
+            <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"
                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ClipToBounds="True">
               <StackPanel>
                 <Button Classes="setRowBtn" Click="OnBlockIpv6Click">
@@ -410,10 +426,9 @@
                       <TextBlock Text="Блокирует глобальный IPv6 через WFP и Xray, чтобы трафик не шёл мимо VPN"
                                  FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <Border Grid.Column="2" x:Name="TgIpv6" Width="42" Height="24" CornerRadius="12"
+                    <Border Grid.Column="2" x:Name="TgIpv6" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12"
                             Background="{DynamicResource ToggleOffBrush}" VerticalAlignment="Center">
-                      <Ellipse x:Name="TgIpv6Knob" Width="18" Height="18" Fill="White"
-                               HorizontalAlignment="Left" Margin="3,0,0,0" />
+                      <Ellipse x:Name="TgIpv6Knob" Classes="toggleKnob" Width="18" Height="18" Fill="White" />
                     </Border>
                   </Grid>
                 </Button>
@@ -425,10 +440,9 @@
                       <TextBlock Text="Блокирует интернет вне VPN при обрыве или переподключении (локальная сеть остаётся)"
                                  FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <Border Grid.Column="2" x:Name="TgKs" Width="42" Height="24" CornerRadius="12"
+                    <Border Grid.Column="2" x:Name="TgKs" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12"
                             Background="{DynamicResource ToggleOffBrush}" VerticalAlignment="Center">
-                      <Ellipse x:Name="TgKsKnob" Width="18" Height="18" Fill="White"
-                               HorizontalAlignment="Left" Margin="3,0,0,0" />
+                      <Ellipse x:Name="TgKsKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White" />
                     </Border>
                   </Grid>
                 </Button>
@@ -440,10 +454,9 @@
                       <TextBlock Text="Сразу в трей; подключится, если VPN был включён"
                                  FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <Border Grid.Column="2" x:Name="TgAuto" Width="42" Height="24" CornerRadius="12"
+                    <Border Grid.Column="2" x:Name="TgAuto" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12"
                             Background="{DynamicResource ToggleOffBrush}" VerticalAlignment="Center">
-                      <Ellipse x:Name="TgAutoKnob" Width="18" Height="18" Fill="White"
-                               HorizontalAlignment="Left" Margin="3,0,0,0" />
+                      <Ellipse x:Name="TgAutoKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White" />
                     </Border>
                   </Grid>
                 </Button>
@@ -453,7 +466,7 @@
             <!-- Обновления и базы -->
             <TextBlock Text="Обновления и базы" FontSize="11.5" FontWeight="SemiBold"
                        Foreground="{DynamicResource AccTextBrush}" Margin="4,14,4,6" />
-            <Border CornerRadius="16" Background="{DynamicResource HoverBrush}"
+            <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"
                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ClipToBounds="True">
               <StackPanel>
                 <Button Classes="setRowBtn" Click="OnAutoUpdatesClick">
@@ -463,10 +476,9 @@
                       <TextBlock x:Name="UpdHintText" Text="Через GitHub Releases (SHA-256)"
                                  FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <Border Grid.Column="2" x:Name="TgUpdates" Width="42" Height="24" CornerRadius="12"
+                    <Border Grid.Column="2" x:Name="TgUpdates" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12"
                             Background="{DynamicResource ToggleOffBrush}" VerticalAlignment="Center">
-                      <Ellipse x:Name="TgUpdatesKnob" Width="18" Height="18" Fill="White"
-                               HorizontalAlignment="Left" Margin="3,0,0,0" />
+                      <Ellipse x:Name="TgUpdatesKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White" />
                     </Border>
                   </Grid>
                 </Button>
@@ -500,7 +512,7 @@
             <!-- Внешний вид и файлы -->
             <TextBlock Text="Внешний вид и файлы" FontSize="11.5" FontWeight="SemiBold"
                        Foreground="{DynamicResource AccTextBrush}" Margin="4,14,4,6" />
-            <Border CornerRadius="16" Background="{DynamicResource HoverBrush}"
+            <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"
                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ClipToBounds="True">
               <StackPanel>
                 <Grid ColumnDefinitions="*,14,Auto" Margin="14,12">
@@ -512,7 +524,18 @@
                           Background="{DynamicResource SegBgBrush}"
                           BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
                           VerticalAlignment="Center">
-                    <Grid x:Name="ThemeGrid" ColumnDefinitions="*,2,*,2,*" />
+                    <Grid x:Name="ThemeGrid" ColumnDefinitions="*,*,*">
+                      <Border x:Name="ThemeThumb" Grid.Column="0" CornerRadius="10"
+                              Background="{DynamicResource AccBgBrush}"
+                              BorderBrush="{DynamicResource AccBorderBrush}" BorderThickness="1"
+                              IsHitTestVisible="False" RenderTransform="translateX(0px)">
+                        <Border.Transitions>
+                          <Transitions>
+                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.24" Easing="CubicEaseOut" />
+                          </Transitions>
+                        </Border.Transitions>
+                      </Border>
+                    </Grid>
                   </Border>
                 </Grid>
                 <Border Height="1" Background="{DynamicResource LineBrush}" />
@@ -533,9 +556,9 @@
     </Border>
 
     <!-- 5. Статистика -->
-    <Border x:Name="DlgStats" IsVisible="False" Width="520"
+    <Border x:Name="DlgStats" Classes="dvDialog" IsVisible="False" Width="520"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            CornerRadius="24" Padding="20"
+            CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -546,21 +569,21 @@
           <Button Grid.Column="1" x:Name="DlgStatsClose" Classes="dvBtn icon" ToolTip.Tip="Закрыть (Esc)" Click="OnCloseAll" />
         </Grid>
         <Grid ColumnDefinitions="*,10,*,10,*">
-          <Border Grid.Column="0" CornerRadius="15" Padding="13" Background="{DynamicResource HoverBrush}"
+          <Border Grid.Column="0" CornerRadius="13" Padding="13" Background="{DynamicResource HoverBrush}"
                   BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
             <StackPanel Spacing="4">
               <TextBlock Text="Получено за сеанс" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
               <TextBlock x:Name="StatRx" Text="—" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
             </StackPanel>
           </Border>
-          <Border Grid.Column="2" CornerRadius="15" Padding="13" Background="{DynamicResource HoverBrush}"
+          <Border Grid.Column="2" CornerRadius="13" Padding="13" Background="{DynamicResource HoverBrush}"
                   BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
             <StackPanel Spacing="4">
               <TextBlock Text="Отправлено" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
               <TextBlock x:Name="StatTx" Text="—" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
             </StackPanel>
           </Border>
-          <Border Grid.Column="4" CornerRadius="15" Padding="13" Background="{DynamicResource HoverBrush}"
+          <Border Grid.Column="4" CornerRadius="13" Padding="13" Background="{DynamicResource HoverBrush}"
                   BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
             <StackPanel Spacing="4">
               <TextBlock Text="В сети" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
@@ -580,9 +603,9 @@
     </Border>
 
     <!-- 6. Журнал -->
-    <Border x:Name="DlgLog" IsVisible="False" Width="720" Height="560" MaxHeight="580"
+    <Border x:Name="DlgLog" Classes="dvDialog" IsVisible="False" Width="720" Height="560" MaxHeight="580"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            CornerRadius="24" Padding="20"
+            CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -593,7 +616,7 @@
           <Button Grid.Column="1" x:Name="LogRefreshBtn" Classes="dvBtn" Click="OnLogRefreshClick" />
           <Button Grid.Column="3" x:Name="DlgLogClose" Classes="dvBtn icon" ToolTip.Tip="Закрыть (Esc)" Click="OnCloseAll" />
         </Grid>
-        <Border Grid.Row="1" CornerRadius="15" Padding="12,10"
+        <Border Grid.Row="1" CornerRadius="13" Padding="12,10"
                 Background="{DynamicResource HoverBrush}"
                 BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
           <TextBox x:Name="LogTextBox" IsReadOnly="True" AcceptsReturn="True"
@@ -606,9 +629,9 @@
     </Border>
 
     <!-- 7. О программе -->
-    <Border x:Name="DlgAbout" IsVisible="False" Width="520"
+    <Border x:Name="DlgAbout" Classes="dvDialog" IsVisible="False" Width="520"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            CornerRadius="24" Padding="20"
+            CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -639,9 +662,9 @@
     </Border>
 
     <!-- 8. Подробности режима -->
-    <Border x:Name="DlgRoute" IsVisible="False" Width="520"
+    <Border x:Name="DlgRoute" Classes="dvDialog" IsVisible="False" Width="520"
             HorizontalAlignment="Center" VerticalAlignment="Center"
-            CornerRadius="24" Padding="20"
+            CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">
@@ -657,9 +680,9 @@
     </Border>
 
     <!-- Тост -->
-    <Border x:Name="ToastBorder" IsVisible="False" IsHitTestVisible="False"
+    <Border x:Name="ToastBorder" Classes="dvToast" IsVisible="False" IsHitTestVisible="False"
             HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,24"
-            MaxWidth="640" CornerRadius="13" Padding="18,10"
+            MaxWidth="640" CornerRadius="999" Padding="18,10"
             Background="{DynamicResource MenuBgBrush}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
             BoxShadow="{DynamicResource DlgShadow}">

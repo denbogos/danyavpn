@@ -15,7 +15,10 @@ public sealed class TrayApp : IDisposable
     public VpnService Vpn { get; }
     readonly IClassicDesktopStyleApplicationLifetime _desktop;
     readonly WinForms.NotifyIcon _tray;
+    readonly TrayMenuRenderer _trayRenderer;
+    readonly System.Drawing.Font _trayFont = new("Segoe UI", 9.5f);
     readonly MainWindow _window;
+    readonly PcRemoteAgent? _remoteAgent;
     DispatcherTimer? _testTimer;
     VpnState _lastState = VpnState.Off;
 
@@ -40,8 +43,20 @@ public sealed class TrayApp : IDisposable
         _tray.MouseClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) Dispatcher.UIThread.Post(ShowWindow); };
         _tray.MouseDoubleClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) Dispatcher.UIThread.Post(ShowWindow); };
         _tray.BalloonTipClicked += (_, _) => { if (_balloonIsUpdate) Dispatcher.UIThread.Post(ShowWindow); };
-        _tray.ContextMenuStrip = new WinForms.ContextMenuStrip();
-        _tray.ContextMenuStrip.Opening += (_, _) => BuildTrayMenu(_tray.ContextMenuStrip);
+        _trayRenderer = new TrayMenuRenderer(IsDark);
+        var menu = new WinForms.ContextMenuStrip
+        {
+            Renderer = _trayRenderer,
+            ShowImageMargin = false,
+            ShowCheckMargin = false,
+            Padding = new WinForms.Padding(0, 6, 0, 6),
+            Font = _trayFont,
+            BackColor = TrayMenuRenderer.BackColorFor(IsDark()),
+        };
+        menu.HandleCreated += (_, _) => Gfx.DarkTitleBar(menu.Handle, IsDark());
+        menu.Opened += (_, _) => Gfx.DarkTitleBar(menu.Handle, IsDark());
+        menu.Opening += (_, _) => BuildTrayMenu(menu);
+        _tray.ContextMenuStrip = menu;
 
         Vpn.Changed += OnVpnChanged;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemThemeChanged;
@@ -53,7 +68,94 @@ public sealed class TrayApp : IDisposable
             Vpn.Connect();
         }
         if (testSocksPort > 0) StartTestControl();
+        if (testSocksPort == 0 && !string.IsNullOrWhiteSpace(s.RemoteToken))
+        {
+            _remoteAgent = new PcRemoteAgent(s, GetRemoteStatus, RunRemoteCommand);
+            _remoteAgent.Start();
+        }
     }
+
+    RemotePcStatus GetRemoteStatus() => new(
+        State: Vpn.State switch
+        {
+            VpnState.On => "on",
+            VpnState.Connecting => "connecting",
+            VpnState.Error => "error",
+            _ => "off",
+        },
+        Health: Vpn.Health switch
+        {
+            TunnelHealth.Ok => "ok",
+            TunnelHealth.Failed => "failed",
+            TunnelHealth.Checking => "checking",
+            _ => "none",
+        },
+        PingMs: Vpn.CheckMs,
+        Server: SplitFlag(Vpn.ServerName).name,
+        Mode: Settings.Mode,
+        KillSwitch: Settings.KillSwitch,
+        WasConnected: Settings.WasConnected,
+        Version: Program.AppVersion,
+        Message: !string.IsNullOrWhiteSpace(Vpn.Message) ? Vpn.Message : Vpn.HealthDetail);
+
+    Task<(bool ok, string detail)> RunRemoteCommand(string name, string label) =>
+        Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            switch (name)
+            {
+                case "connect":
+                    if (Vpn.State is not (VpnState.On or VpnState.Connecting))
+                    {
+                        _down = _up = -1; _speedLine = ""; _line = "";
+                        Vpn.Connect();
+                    }
+                    Settings.WasConnected = true;
+                    Settings.Save();
+                    PushUi();
+                    return (true, "Команда подключения принята.");
+                case "disconnect":
+                    Vpn.Stop();
+                    Settings.WasConnected = false;
+                    Settings.Save();
+                    PushUi();
+                    return (true, "VPN отключён.");
+                case "reconnect":
+                    _down = _up = -1; _speedLine = ""; _line = "";
+                    if (Vpn.State is VpnState.On or VpnState.Connecting)
+                        Vpn.Reconnect();
+                    else
+                        Vpn.Connect();
+                    Settings.WasConnected = true;
+                    Settings.Save();
+                    PushUi();
+                    return (true, "Переподключение запущено.");
+                case "mode":
+                    if (label is not ("ai" or "noru" or "full"))
+                        return (false, "Неизвестный режим маршрута.");
+                    if (Settings.Mode != label)
+                    {
+                        Settings.Mode = label;
+                        Settings.Save();
+                        if (Vpn.State is VpnState.On or VpnState.Connecting) Vpn.Reconnect();
+                        PushUi();
+                    }
+                    return (true, $"Режим: {AppSettings.ModeTitle(label)}.");
+                case "killswitch":
+                    if (label is not ("on" or "off"))
+                        return (false, "Ожидалось on или off.");
+                    bool target = label == "on";
+                    if (Settings.KillSwitch != target)
+                    {
+                        Settings.KillSwitch = target;
+                        Settings.Save();
+                        if (Vpn.State is VpnState.On or VpnState.Connecting) Vpn.Reconnect();
+                        PushUi();
+                    }
+                    return (true, target ? "Kill Switch включён." : "Kill Switch выключен.");
+                default:
+                    return (false, $"Неизвестная команда: {name}");
+            }
+        }).GetTask();
 
     void OnSystemThemeChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
@@ -306,6 +408,7 @@ public sealed class TrayApp : IDisposable
             _tray.ShowBalloonTip(5000, "DanyaVPN", Vpn.Message, WinForms.ToolTipIcon.Warning);
         if (Vpn.State != VpnState.On) { _down = _up = -1; _speedLine = ""; _speedAt = ""; if (!_speeding) _line = ""; }
         _lastState = Vpn.State;
+        _remoteAgent?.NotifyStateChanged();
         PushUi();
     }
 
@@ -811,27 +914,72 @@ public sealed class TrayApp : IDisposable
 
     void BuildTrayMenu(WinForms.ContextMenuStrip m)
     {
+        bool dark = IsDark();
+        int py = TrayMenuRenderer.S(6f, TrayMenuRenderer.ScaleFor(m));
+        m.BackColor = TrayMenuRenderer.BackColorFor(dark);
+        m.Padding = new WinForms.Padding(0, py, 0, py);
+        if (m.IsHandleCreated) Gfx.DarkTitleBar(m.Handle, dark);
+
         m.Items.Clear();
-        m.Items.Add(new WinForms.ToolStripMenuItem(Vpn.State switch
+
+        var srvName = SplitFlag(Vpn.ServerName).name;
+        var (statusText, statusTag) = Vpn.State switch
         {
-            VpnState.On => Vpn.HealthTitle + " · " + Vpn.ServerName,
-            VpnState.Connecting => "● Подключаюсь…",
-            VpnState.Error => "● Ошибка",
-            _ => "○ Отключено",
-        }) { Enabled = false });
-        m.Items.Add(new WinForms.ToolStripSeparator());
-        m.Items.Add(Vpn.State is VpnState.On or VpnState.Connecting ? "Выключить VPN" : "Включить VPN", null, (_, _) => Dispatcher.UIThread.Post(() => { Toggle(); PushUi(); }));
-        var routes = new WinForms.ToolStripMenuItem("Маршрут");
+            VpnState.On => ((Vpn.Health == TunnelHealth.Ok ? "Подключён" : Vpn.HealthTitle)
+                + (string.IsNullOrWhiteSpace(srvName) ? "" : " · " + srvName), "status:on"),
+            VpnState.Connecting => ("Подключаюсь…", "status:wait"),
+            VpnState.Error => ("Ошибка", "status:err"),
+            _ => ("Отключено", "status:off"),
+        };
+        m.Items.Add(new TrayMenuItem(statusText) { Enabled = false, Tag = statusTag });
+        m.Items.Add(new TrayMenuSeparator());
+
+        var toggleItem = new TrayMenuItem(
+            Vpn.State is VpnState.On or VpnState.Connecting ? "Выключить VPN" : "Включить VPN",
+            null,
+            (_, _) => Dispatcher.UIThread.Post(() => { Toggle(); PushUi(); }));
+        m.Items.Add(toggleItem);
+
+        var routes = new TrayMenuItem("Маршрут");
+        if (routes.DropDown is WinForms.ToolStripDropDownMenu sub)
+        {
+            int spy = TrayMenuRenderer.S(6f, TrayMenuRenderer.ScaleFor(sub));
+            sub.Renderer = _trayRenderer;
+            sub.ShowImageMargin = false;
+            sub.ShowCheckMargin = false;
+            sub.Padding = new WinForms.Padding(0, spy, 0, spy);
+            sub.Font = _trayFont;
+            sub.BackColor = TrayMenuRenderer.BackColorFor(dark);
+            sub.HandleCreated += (_, _) => Gfx.DarkTitleBar(sub.Handle, IsDark());
+            sub.Opened += (_, _) => Gfx.DarkTitleBar(sub.Handle, IsDark());
+        }
         foreach (var (key, title, _) in AppSettings.Modes)
-            routes.DropDownItems.Add(new WinForms.ToolStripMenuItem(title, null, (_, _) => Dispatcher.UIThread.Post(() => { Settings.Mode = key; Settings.Save(); Vpn.Reconnect(); })) { Checked = Settings.Mode == key });
+            routes.DropDownItems.Add(new TrayMenuItem(
+                title,
+                null,
+                (_, _) => Dispatcher.UIThread.Post(() => { Settings.Mode = key; Settings.Save(); Vpn.Reconnect(); }))
+            {
+                Checked = Settings.Mode == key,
+                Tag = "route",
+            });
         m.Items.Add(routes);
-        m.Items.Add("Открыть окно", null, (_, _) => Dispatcher.UIThread.Post(ShowWindow));
+
+        m.Items.Add(new TrayMenuItem("Открыть окно", null, (_, _) => Dispatcher.UIThread.Post(ShowWindow)));
+
         if (HasUpdate)
-            m.Items.Add($"Обновить сейчас ({_pending?.Description ?? ("DanyaVPN " + _pendingPublic!.Version)})", null, (_, _) => Dispatcher.UIThread.Post(() => { Balloon("Загружаю обновление…"); _ = Update(true); }));
+            m.Items.Add(new TrayMenuItem(
+                $"Обновить сейчас ({_pending?.Description ?? ("DanyaVPN " + _pendingPublic!.Version)})",
+                null,
+                (_, _) => Dispatcher.UIThread.Post(() => { Balloon("Загружаю обновление…"); _ = Update(true); }))
+            { Tag = "accent" });
         else
-            m.Items.Add("Проверить обновления", null, (_, _) => Dispatcher.UIThread.Post(() => _ = Update(false, notifyResult: true)));
-        m.Items.Add(new WinForms.ToolStripSeparator());
-        m.Items.Add("Выход", null, (_, _) => Dispatcher.UIThread.Post(Quit));
+            m.Items.Add(new TrayMenuItem(
+                "Проверить обновления",
+                null,
+                (_, _) => Dispatcher.UIThread.Post(() => _ = Update(false, notifyResult: true))));
+
+        m.Items.Add(new TrayMenuSeparator());
+        m.Items.Add(new TrayMenuItem("Выход", null, (_, _) => Dispatcher.UIThread.Post(Quit)) { Tag = "danger" });
     }
 
     static void Open(string path)
@@ -844,6 +992,7 @@ public sealed class TrayApp : IDisposable
         if (_quitting) return;
         _quitting = true;
         _testTimer?.Stop();
+        _remoteAgent?.Dispose();
         Vpn.Stop();
         _tray.Visible = false;
         _tray.Dispose();
@@ -854,8 +1003,10 @@ public sealed class TrayApp : IDisposable
     public void Dispose()
     {
         _testTimer?.Stop();
+        _remoteAgent?.Dispose();
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemThemeChanged;
         Vpn.Dispose();
         _tray.Dispose();
+        _trayFont.Dispose();
     }
 }
