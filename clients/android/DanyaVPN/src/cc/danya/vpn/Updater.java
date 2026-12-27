@@ -334,15 +334,6 @@ final class Updater {
         p.lastUpdateCheck(System.currentTimeMillis());
 
         JSONObject rel = new JSONObject(body);
-        String tag = rel.optString("tag_name", "");
-        java.util.regex.Matcher vm = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)+)").matcher(tag);
-        if (!vm.find()) return new CheckResult("Не удалось определить версию релиза", false);
-        String latest = vm.group(1);
-        if (cmp(latest, installed) <= 0) {
-            p.pendingUpdate("");
-            return new CheckResult("У вас последняя версия (" + installed + ")", false);
-        }
-
         org.json.JSONArray assets = rel.optJSONArray("assets");
         String apkName = null, apkUrl = null, sumsUrl = null;
         if (assets != null) {
@@ -366,6 +357,17 @@ final class Updater {
                 apkName = fallbackName;
                 apkUrl = fallbackUrl;
             }
+        }
+        String verSource = apkName != null ? apkName : rel.optString("tag_name", "");
+        java.util.regex.Matcher vm = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)+)").matcher(verSource);
+        if (!vm.find()) {
+            vm = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)+)").matcher(rel.optString("tag_name", ""));
+            if (!vm.find()) return new CheckResult("Не удалось определить версию релиза", false);
+        }
+        String latest = vm.group(1);
+        if (cmp(latest, installed) <= 0) {
+            p.pendingUpdate("");
+            return new CheckResult("У вас последняя версия (" + installed + ")", false);
         }
         if (apkName == null || apkUrl == null || sumsUrl == null) {
             return new CheckResult("Доступна версия " + latest + " на GitHub (без APK/SHA256SUMS.txt)", true);
