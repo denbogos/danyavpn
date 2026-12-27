@@ -35,6 +35,7 @@ final class ViaVpn {
 
     static final String PRIMARY = "https://www.gstatic.com/generate_204";
     static final String FALLBACK = "https://www.cloudflare.com/cdn-cgi/trace";
+    private static final String USER_AGENT = "DanyaVPN/2.4";
     interface StatusRequest {
         int status(String url) throws Exception;
     }
@@ -52,6 +53,100 @@ final class ViaVpn {
     static HealthResult checkHealth(StatusRequest request) {
         HealthResult primary = checkEndpoint(request, PRIMARY, 204);
         return primary.ms > 0 ? primary : checkEndpoint(request, FALLBACK, 200);
+    }
+
+    static HealthResult checkWarmHealth() {
+        HealthResult primary = checkWarmEndpoint(PRIMARY, 204);
+        return primary.ms > 0 ? primary : checkWarmEndpoint(FALLBACK, 200);
+    }
+
+    private static HealthResult checkWarmEndpoint(String url, int expected) {
+        try {
+            URL u = new URL(url);
+            int port = u.getPort() > 0 ? u.getPort() : 443;
+            String path = u.getFile().isEmpty() ? "/" : u.getFile();
+            try (SSLSocket s = connect(u.getHost(), port, 4000)) {
+                OutputStream o = s.getOutputStream();
+                InputStream in = new BufferedInputStream(s.getInputStream());
+                long tCold = System.nanoTime();
+                o.write(("GET " + path + " HTTP/1.1\r\nHost: " + u.getHost()
+                        + "\r\nUser-Agent: " + USER_AGENT
+                        + "\r\nConnection: keep-alive\r\nAccept-Encoding: identity\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                o.flush();
+                String st1 = readLine(in);
+                if (st1 == null) return new HealthResult(-1, "пустой ответ");
+                String[] parts1 = st1.split(" ");
+                int code1 = parts1.length > 1 ? Integer.parseInt(parts1[1]) : 0;
+                long coldMs = Math.max(1, (System.nanoTime() - tCold) / 1_000_000);
+                if (code1 != expected) return new HealthResult(-1, "HTTP " + code1);
+                Map<String, String> hdr1 = readHeadersAndDrain(in);
+                if ("close".equalsIgnoreCase(hdr1.get("connection"))) {
+                    return new HealthResult(coldMs, "");
+                }
+
+                long bestMs = Long.MAX_VALUE;
+                for (int i = 0; i < 3; i++) {
+                    boolean last = (i == 2);
+                    long t = System.nanoTime();
+                    o.write(("GET " + path + " HTTP/1.1\r\nHost: " + u.getHost()
+                            + "\r\nUser-Agent: " + USER_AGENT
+                            + "\r\nConnection: " + (last ? "close" : "keep-alive")
+                            + "\r\nAccept-Encoding: identity\r\n\r\n")
+                            .getBytes(StandardCharsets.US_ASCII));
+                    o.flush();
+                    String st = readLine(in);
+                    if (st == null) return new HealthResult(i == 0 ? coldMs : bestMs, "");
+                    String[] parts = st.split(" ");
+                    int code = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+                    long ms = Math.max(1, (System.nanoTime() - t) / 1_000_000);
+                    if (code != expected) {
+                        return i == 0 ? new HealthResult(-1, "HTTP " + code) : new HealthResult(bestMs, "");
+                    }
+                    if (ms < bestMs) bestMs = ms;
+                    if (!last) {
+                        Map<String, String> hdr = readHeadersAndDrain(in);
+                        if ("close".equalsIgnoreCase(hdr.get("connection"))) {
+                            return new HealthResult(bestMs, "");
+                        }
+                    }
+                }
+                return new HealthResult(bestMs, "");
+            }
+        } catch (Exception e) {
+            return new HealthResult(-1, checkError(e));
+        }
+    }
+
+    private static Map<String, String> readHeadersAndDrain(InputStream in) throws Exception {
+        Map<String, String> hdr = new HashMap<>();
+        while (true) {
+            String l = readLine(in);
+            if (l == null || l.isEmpty()) break;
+            int c = l.indexOf(':');
+            if (c > 0) hdr.put(l.substring(0, c).trim().toLowerCase(Locale.ROOT), l.substring(c + 1).trim());
+        }
+        if ("chunked".equalsIgnoreCase(hdr.get("transfer-encoding"))) {
+            drainChunked(in);
+        } else {
+            String cl = hdr.get("content-length");
+            if (cl != null) {
+                long rem = Long.parseLong(cl.trim());
+                byte[] skipBuf = new byte[4096];
+                while (rem > 0) {
+                    int n = in.read(skipBuf, 0, (int) Math.min(skipBuf.length, rem));
+                    if (n <= 0) break;
+                    rem -= n;
+                }
+            }
+        }
+        return hdr;
+    }
+
+    private static void drainChunked(InputStream in) throws Exception {
+        Chunked ch = new Chunked(in);
+        byte[] buf = new byte[4096];
+        while (ch.read(buf) > 0) { /* drain to keep socket reusable */ }
     }
 
     private static HealthResult checkEndpoint(StatusRequest request, String url, int expected) {
@@ -175,6 +270,9 @@ final class ViaVpn {
     static SSLSocket connect(String host, int port, int timeoutMs) throws Exception {
         Socket s = new Socket();
         try {
+            s.setTcpNoDelay(true);
+            s.setSendBufferSize(512 * 1024);
+            s.setReceiveBufferSize(512 * 1024);
             s.connect(new InetSocketAddress("127.0.0.1", XrayConfig.SPD_PORT), timeoutMs);
             s.setSoTimeout(timeoutMs);
             String auth = Base64.encodeToString((XrayConfig.UPD_USER + ":" + XrayConfig.UPD_PASS).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
@@ -212,14 +310,22 @@ final class ViaVpn {
             String path = u.getFile().isEmpty() ? "/" : u.getFile();
             StringBuilder r = new StringBuilder(method).append(' ').append(path).append(" HTTP/1.1\r\nHost: ").append(u.getHost())
                     .append("\r\nConnection: close\r\nAccept-Encoding: identity\r\n");
-            if (hdr != null) for (Map.Entry<String, String> e : hdr.entrySet()) r.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+            boolean hasUa = false;
+            if (hdr != null) {
+                for (Map.Entry<String, String> e : hdr.entrySet()) {
+                    if ("user-agent".equalsIgnoreCase(e.getKey())) hasUa = true;
+                    r.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+                }
+            }
+            if (!hasUa) r.append("User-Agent: ").append(USER_AGENT).append("\r\n");
             if (bodyLen >= 0) r.append("Content-Length: ").append(bodyLen).append("\r\n");
+            else if (writer != null) r.append("Transfer-Encoding: chunked\r\n");
             r.append("\r\n");
             OutputStream o = s.getOutputStream();
             o.write(r.toString().getBytes(StandardCharsets.UTF_8));
             if (writer != null) writer.write(o);
             o.flush();
-            InputStream in = new BufferedInputStream(s.getInputStream());
+            InputStream in = new BufferedInputStream(s.getInputStream(), 65536);
             Resp resp = new Resp();
             resp.socket = s;
             String st = readLine(in);

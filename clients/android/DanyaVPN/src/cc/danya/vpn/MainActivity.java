@@ -14,6 +14,7 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -36,6 +37,8 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.transition.AutoTransition;
+import android.transition.TransitionManager;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -79,18 +82,30 @@ public final class MainActivity extends Activity {
 
     private Prefs prefs;
     private boolean dark;
-    private int cText, cMuted, cDim, cGlass, cGlassBorder, cAccent, cAccentBg, cAccentBorder, cOk, cWarn, cErr, cSheet, cLine;
+    private int cText, cMuted, cDim, cGlass, cGlassBorder, cAccent, cAccentText, cAccentBg, cAccentBorder, cOk, cWarn, cErr, cUp, cTile, cSegBg, cSegActive, cSheet, cLine;
     private Typeface fRegular, fMedium, fBold, fBlack;
 
     private Backdrop backdrop;
     private PowerButton power;
-    private TextView status, sub, sub2, splitPill, ruAppsSub, statText, updateBanner, checkLine, trafficLine, modeDesc, pingProgress;
+    private TextView status, sub, sub2, splitPill, ruAppsSub, updateBanner, checkLine, trafficLine, modeDesc, pingProgress;
     private View ruChip;
     private TextView pingVpnHint;
-    private LinearLayout statLine, actions, results, serverBox, modeRow, searchRow;
+    private LinearLayout heroCard, subRow, metricsPanel, metricsSummaryRow;
+    private FlagView subFlag;
+    private LinearLayout smartTiles, serverBox, modeRow, searchRow;
+    private View latDot, spdSep, summaryDot, countdownFill;
+    private TextView latValTb, latUnitTb, spdDownVal, spdUpVal, summaryLatTb, summaryActionTb, spdWaitTb;
+    private LinearLayout spdValsBox;
+    private FrameLayout modeWrap;
+    private View modeThumb;
+    private int lastModeIdx = -1;
+    private long lastLatTarget = -1;
+    private double lastDownTarget = -1, lastUpTarget = -1;
+    private ValueAnimator latAnim, downAnim, upAnim, countdownAnim;
+    private static boolean metricsExpanded;
+    private static final long METRICS_HIDE_MS = 6000L;
+    private final Runnable hideMetricsTask = () -> collapseMetrics(true);
     private TextView pingBtnText;
-    private TextView speedSummary;
-    private boolean speedDetailsOpen;
     private Ico pingBtnIco;
     private EditText search;
     private ScrollView scroll;
@@ -111,7 +126,7 @@ public final class MainActivity extends Activity {
     private static String speedNote = "";
     private static int speedNoteKind;
     private static double speedDown = -1, speedUp = -1;
-    private static boolean pinging, speeding, showLinkMetrics;
+    private static boolean pinging, speeding;
     private static int pingCount, pingDone;
     private static volatile boolean pingCancelled;
     /** Краткий итог последней проверки задержки — остаётся после её окончания. */
@@ -211,6 +226,7 @@ public final class MainActivity extends Activity {
         if (power != null) power.setVisible(true);
         // Вернулись на экран — можно упорядочить по свежим замерам (это не «под пальцем»)
         if (!pinging && sortSnapshot != null) { sortSnapshot = null; lastPingResult = lastPingResult.replace(" · нажмите, чтобы упорядочить", ""); fillServers(); }
+        if (metricsExpanded && !speeding) collapseMetrics(false);
         render();
         ui.post(tick);
         Subscriptions.refreshStaleAsync(this, this::fillServers);
@@ -222,8 +238,16 @@ public final class MainActivity extends Activity {
         DanyaVpnService.listeners.remove(refresh);
         if (backdrop != null) backdrop.setRunning(false);
         if (power != null) power.setVisible(false);
+        cancelMetricAnims();
+        cancelMetricsAutoHide();
         ui.removeCallbacks(tick);
         if (scroll != null) scrollY = scroll.getScrollY();
+    }
+
+    private void cancelMetricAnims() {
+        if (latAnim != null) { latAnim.cancel(); latAnim = null; }
+        if (downAnim != null) { downAnim.cancel(); downAnim = null; }
+        if (upAnim != null) { upAnim.cancel(); upAnim = null; }
     }
 
     @Override public void onConfigurationChanged(Configuration c) {
@@ -240,19 +264,24 @@ public final class MainActivity extends Activity {
         String t = prefs.theme();
         boolean sysDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         dark = t.equals("dark") || (t.equals("auto") && sysDark);
-        // Оригинальная палитра (тёмный слейт + хвойный/синий/фиолетовый + свежая мята #3DE4AF) в оптике жидкого стекла
+        // Вариант C: Manrope · Тихий люкс (WCAG AA >= 4.5:1)
         cText = dark ? 0xFFEDF2F7 : 0xFF141923;
-        cMuted = dark ? 0xFFA2AEBD : 0xFF5A6575;
-        cDim = dark ? 0xFF6F7C8C : 0xFF8892A0;
-        cGlass = dark ? 0xC7171E29 : 0xD9FFFFFF;
-        cGlassBorder = dark ? 0x29FFFFFF : 0xEBFFFFFF;
-        cLine = dark ? 0x1FFFFFFF : 0x1A141923;
-        cOk = dark ? 0xFF3DE4AF : 0xFF0F9A6A;
-        cWarn = dark ? 0xFFF2B33D : 0xFFB7791F;
+        cMuted = dark ? 0xFFA2AEBD : 0xFF4E5A6A;
+        cDim = dark ? 0xFF8A97A8 : 0xFF556173;
+        cGlass = dark ? 0xD418202B : 0xEBFFFFFF;
+        cGlassBorder = dark ? 0x0CFFFFFF : 0x0A0F172A;
+        cLine = dark ? 0x14FFFFFF : 0x120F172A;
+        cOk = dark ? 0xFF3DE4AF : 0xFF0B7A53;
+        cWarn = dark ? 0xFFF2B33D : 0xFF8C5808;
         cErr = dark ? 0xFFFF7A7A : 0xFFC53030;
-        cAccent = cOk;
+        cUp = dark ? 0xFF60A5FA : 0xFF2563EB;
+        cAccent = dark ? 0xFF3DE4AF : 0xFF0F9A6A;
+        cAccentText = cOk;
         cAccentBg = dark ? 0x243DE4AF : 0x1A0F9A6A;
-        cAccentBorder = dark ? 0x703DE4AF : 0x570F9A6A;
+        cAccentBorder = dark ? 0x553DE4AF : 0x450F9A6A;
+        cTile = dark ? 0x0CFFFFFF : 0x0A0F172A;
+        cSegBg = dark ? 0x6B060A10 : 0x0E0F172A;
+        cSegActive = dark ? 0x243DE4AF : 0xFFFFFFFF;
         // Нижняя панель почти непрозрачная: главный экран сквозь неё не читается
         cSheet = dark ? 0xFF141A24 : 0xFFF5F7FA;
         if (fRegular == null) {
@@ -260,33 +289,65 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Inter с нужной толщиной (вариативный шрифт); если не вышло — системный. */
+    /** Manrope с нужной толщиной (вариативный шрифт); если не вышло — системный. */
     private Typeface font(int weight) {
         try {
-            return new Typeface.Builder(getAssets(), "inter.ttf")
+            return new Typeface.Builder(getAssets(), "manrope.ttf")
                     .setFontVariationSettings("'wght' " + weight).build();
         } catch (Throwable e) {
             return Typeface.create("sans-serif", weight >= 600 ? Typeface.BOLD : Typeface.NORMAL);
         }
     }
 
+    private TextView tnum(TextView t) {
+        t.setFontFeatureSettings("tnum");
+        return t;
+    }
+
     private GradientDrawable glass(float radius) {
         int[] cols = dark
-                ? new int[]{0xD1222C3B, 0xC7171E29, 0xD6151C27}
-                : new int[]{0xE6FFFFFF, 0xB8FFFFFF, 0xD4F4F8FC};
+                ? new int[]{0xD61C2430, 0xDB121821}
+                : new int[]{0xEBFFFFFF, 0xDBF6F9FD};
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols);
         g.setCornerRadius(dp(radius));
-        g.setStroke(dp(1), cGlassBorder);
+        g.setStroke(Math.max(1, dp(0.75f)), cGlassBorder);
+        return g;
+    }
+
+    private void elevateCard(View v) {
+        v.setElevation(dp(dark ? 4 : 3));
+        v.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+    }
+
+    private GradientDrawable tileBg(float radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(cTile);
+        g.setCornerRadius(dp(radius));
+        return g;
+    }
+
+    private GradientDrawable pillBg(float radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(cAccentBg);
+        g.setCornerRadius(dp(radius));
+        return g;
+    }
+
+    private GradientDrawable rowActiveBg(float radius) {
+        int[] cols = dark
+                ? new int[]{0x1F3DE4AF, 0x0E3DE4AF}
+                : new int[]{0x1D0F9A6A, 0x0B0F9A6A};
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, cols);
+        g.setCornerRadius(dp(radius));
         return g;
     }
 
     private GradientDrawable accent(float radius) {
         int[] cols = dark
-                ? new int[]{0x2E3DE4AF, 0x1A216C5C}
-                : new int[]{0x220F9A6A, 0x140F9A6A};
+                ? new int[]{0x293DE4AF, 0x17216C5C}
+                : new int[]{0x1F0F9A6A, 0x100F9A6A};
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols);
         g.setCornerRadius(dp(radius));
-        g.setStroke(dp(1), cAccentBorder);
         return g;
     }
 
@@ -382,128 +443,282 @@ public final class MainActivity extends Activity {
         updateBanner.setOnClickListener(v -> installUpdate());
         root.addView(updateBanner, lp(MATCH, WRAP, 12));
 
-        // Панель подключения: кнопка по центру, статус, Split-DNS бейдж, проверки, результаты
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setGravity(Gravity.CENTER_HORIZONTAL);
-        hero.setBackground(glass(24));
-        hero.setPadding(dp(16), dp(10), dp(16), dp(14));
+        // Панель подключения: кнопка по центру, статус, Split-DNS бейдж, A2 (сводка 1 строка → плитки 38/62 с автоскрытием 6 с)
+        heroCard = new LinearLayout(this);
+        heroCard.setOrientation(LinearLayout.VERTICAL);
+        heroCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        heroCard.setBackground(glass(22));
+        elevateCard(heroCard);
+        heroCard.setPadding(dp(14), dp(10), dp(14), dp(10));
         if (power != null) power.setVisible(false);
         power = new PowerButton(this);
         power.setOnClickListener(v -> toggle());
-        hero.addView(power, new LinearLayout.LayoutParams(dp(116), dp(116)));
-        status = text("", 20, cText, fBold);
+        heroCard.addView(power, new LinearLayout.LayoutParams(dp(98), dp(98)));
+        status = text("", 18.5f, cText, fBold);
         status.setLetterSpacing(-0.02f);
         status.setGravity(Gravity.CENTER);
-        hero.addView(status, lp(MATCH, WRAP, 2));
-        sub = emojiText("", 13.5f, cMuted, fRegular);
-        sub.setGravity(Gravity.CENTER);
-        hero.addView(sub, lp(MATCH, WRAP, 3));
-        sub2 = emojiText("", 13.5f, cMuted, fRegular);
-        sub2.setGravity(Gravity.CENTER);
-        hero.addView(sub2, lp(MATCH, WRAP, 0));
-        splitPill = text("", 11.5f, cOk, fMedium);
-        splitPill.setPadding(dp(11), dp(4), dp(11), dp(4));
-        splitPill.setBackground(accent(99));
-        splitPill.setGravity(Gravity.CENTER);
-        hero.addView(splitPill, lp(WRAP, WRAP, 8));
-        // «Связь через VPN проверена» — сразу под статусом, с галочкой в кружке
-        statLine = new LinearLayout(this);
-        statLine.setGravity(Gravity.CENTER);
-        statLine.addView(new Ico(this, "okc", cOk, 2f), new LinearLayout.LayoutParams(dp(18), dp(18)));
-        statText = text("", 12.5f, cOk, fBold);
-        statText.setPadding(dp(6), 0, 0, 0);
-        statLine.addView(statText);
-        hero.addView(statLine, lp(MATCH, WRAP, 4));
-        actions = new LinearLayout(this);
-        hero.addView(actions, lp(MATCH, WRAP, 9));
-        results = new LinearLayout(this);
-        speedSummary = text("", 13, cMuted, fMedium);
-        speedSummary.setGravity(Gravity.CENTER);
-        speedSummary.setMinimumHeight(dp(48));
-        speedSummary.setOnClickListener(v -> { speedDetailsOpen = !speedDetailsOpen; render(); });
-        results.addView(speedSummary, new LinearLayout.LayoutParams(MATCH, WRAP));
-        hero.addView(results, lp(MATCH, WRAP, 10));
-        checkLine = emojiText("", 12.5f, cMuted, fMedium);
-        checkLine.setGravity(Gravity.CENTER);
-        hero.addView(checkLine, lp(MATCH, WRAP, 6));
-        root.addView(hero, lp(MATCH, WRAP, 12));
+        heroCard.addView(status, lp(MATCH, WRAP, 2));
 
-        // Маршрут — сразу под подключением, компактно; справа от заголовка чип «Без VPN»
+        subRow = new LinearLayout(this);
+        subRow.setOrientation(LinearLayout.HORIZONTAL);
+        subRow.setGravity(Gravity.CENTER);
+        subFlag = new FlagView(this, "", dark);
+        LinearLayout.LayoutParams sfp = new LinearLayout.LayoutParams(dp(18), dp(12));
+        sfp.rightMargin = dp(6);
+        subFlag.setVisibility(View.GONE);
+        subRow.addView(subFlag, sfp);
+        sub = tnum(text("", 12.5f, cMuted, fRegular));
+        sub.setGravity(Gravity.CENTER);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        subRow.addView(sub);
+        heroCard.addView(subRow, lp(MATCH, WRAP, 2));
+
+        sub2 = tnum(emojiText("", 12.5f, cMuted, fRegular));
+        sub2.setGravity(Gravity.CENTER);
+        heroCard.addView(sub2, lp(MATCH, WRAP, 0));
+        splitPill = tnum(text("", 11f, cAccentText, fMedium));
+        splitPill.setPadding(dp(10), dp(3), dp(10), dp(3));
+        splitPill.setBackground(pillBg(99));
+        splitPill.setGravity(Gravity.CENTER);
+        heroCard.addView(splitPill, lp(WRAP, WRAP, 6));
+
+        // A2: 1-строчная сводка в покое (● 126 мс · Измерить скорость ›)
+        metricsSummaryRow = new LinearLayout(this);
+        metricsSummaryRow.setOrientation(LinearLayout.HORIZONTAL);
+        metricsSummaryRow.setGravity(Gravity.CENTER);
+        metricsSummaryRow.setMinimumHeight(dp(32));
+        metricsSummaryRow.setPadding(dp(8), dp(4), dp(8), dp(4));
+        metricsSummaryRow.setClickable(true);
+        metricsSummaryRow.setFocusable(true);
+        metricsSummaryRow.setOnClickListener(v -> triggerMeasureFromHero());
+        summaryDot = new View(this);
+        GradientDrawable sDotBg = new GradientDrawable();
+        sDotBg.setShape(GradientDrawable.OVAL);
+        sDotBg.setColor(cDim);
+        summaryDot.setBackground(sDotBg);
+        metricsSummaryRow.addView(summaryDot, new LinearLayout.LayoutParams(dp(6), dp(6)));
+        summaryLatTb = tnum(text("—", 12f, cText, fMedium));
+        summaryLatTb.setPadding(dp(5), 0, 0, 0);
+        metricsSummaryRow.addView(summaryLatTb);
+        metricsSummaryRow.addView(text(" · ", 12f, cDim, fRegular));
+        summaryActionTb = text("Измерить скорость ›", 12f, cAccentText, fMedium);
+        metricsSummaryRow.addView(summaryActionTb);
+        heroCard.addView(metricsSummaryRow, lp(MATCH, WRAP, 5));
+
+        // A2: раскрываемый контейнер (компактные плитки 38/62 без ↻ и без времени + полоска 2 dp на 6 с)
+        metricsPanel = new LinearLayout(this);
+        metricsPanel.setOrientation(LinearLayout.VERTICAL);
+
+        smartTiles = new LinearLayout(this);
+        smartTiles.setOrientation(LinearLayout.HORIZONTAL);
+        smartTiles.setBaselineAligned(false);
+
+        // Левая плитка (38%): Задержка (без ↻ и без времени)
+        LinearLayout latTile = new LinearLayout(this);
+        latTile.setOrientation(LinearLayout.VERTICAL);
+        latTile.setBackground(tileBg(13));
+        latTile.setMinimumHeight(dp(56));
+        latTile.setPadding(dp(10), dp(7), dp(10), dp(7));
+        latTile.setGravity(Gravity.CENTER_VERTICAL);
+        latTile.setClickable(true);
+        latTile.setFocusable(true);
+        latTile.setOnClickListener(v -> triggerMeasureFromHero());
+        LinearLayout latTop = new LinearLayout(this);
+        latTop.setGravity(Gravity.CENTER_VERTICAL);
+        latDot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(cDim);
+        latDot.setBackground(dotBg);
+        latTop.addView(latDot, new LinearLayout.LayoutParams(dp(6), dp(6)));
+        TextView latLbl = text("Задержка", 10.5f, cDim, fMedium);
+        latLbl.setPadding(dp(5), 0, 0, 0);
+        latLbl.setSingleLine(true);
+        latTop.addView(latLbl);
+        latTile.addView(latTop, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        LinearLayout latMid = new LinearLayout(this);
+        latMid.setGravity(Gravity.BOTTOM);
+        latValTb = tnum(text("—", 18, cDim, fBold));
+        latValTb.setLetterSpacing(-0.02f);
+        latMid.addView(latValTb);
+        latUnitTb = text(" мс", 10.5f, cDim, fMedium);
+        latUnitTb.setPadding(dp(2), 0, 0, dp(2));
+        latMid.addView(latUnitTb);
+        latTile.addView(latMid, lp(MATCH, WRAP, 4));
+        LinearLayout.LayoutParams latLp = new LinearLayout.LayoutParams(0, MATCH, 0.38f);
+        latLp.rightMargin = dp(8);
+        smartTiles.addView(latTile, latLp);
+
+        // Правая плитка (62%): Скорость · Мбит/с (без ↻, ↓ | ↑ в одну строку)
+        LinearLayout spdTile = new LinearLayout(this);
+        spdTile.setOrientation(LinearLayout.VERTICAL);
+        spdTile.setBackground(tileBg(13));
+        spdTile.setMinimumHeight(dp(56));
+        spdTile.setPadding(dp(10), dp(7), dp(10), dp(7));
+        spdTile.setGravity(Gravity.CENTER_VERTICAL);
+        spdTile.setClickable(true);
+        spdTile.setFocusable(true);
+        spdTile.setOnClickListener(v -> triggerMeasureFromHero());
+        TextView spdLbl = text("Скорость · Мбит/с", 10.5f, cDim, fMedium);
+        spdLbl.setSingleLine(true);
+        spdTile.addView(spdLbl, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        spdValsBox = new LinearLayout(this);
+        spdValsBox.setOrientation(LinearLayout.HORIZONTAL);
+        spdValsBox.setGravity(Gravity.CENTER_VERTICAL);
+        spdValsBox.addView(text("↓ ", 13f, cAccent, fBold));
+        spdDownVal = tnum(text("—", 16.5f, cText, fBold));
+        spdDownVal.setLetterSpacing(-0.02f);
+        spdValsBox.addView(spdDownVal);
+        spdSep = new View(this);
+        spdSep.setBackgroundColor(cLine);
+        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(15));
+        sepLp.leftMargin = dp(8); sepLp.rightMargin = dp(8);
+        spdValsBox.addView(spdSep, sepLp);
+        spdValsBox.addView(text("↑ ", 13f, cUp, fBold));
+        spdUpVal = tnum(text("—", 16.5f, cText, fBold));
+        spdUpVal.setLetterSpacing(-0.02f);
+        spdValsBox.addView(spdUpVal);
+        spdTile.addView(spdValsBox, lp(MATCH, WRAP, 4));
+
+        spdWaitTb = text("Измеряю…", 12.5f, cMuted, fMedium);
+        spdWaitTb.setVisibility(View.GONE);
+        spdTile.addView(spdWaitTb, lp(MATCH, WRAP, 4));
+
+        smartTiles.addView(spdTile, new LinearLayout.LayoutParams(0, MATCH, 0.62f));
+        metricsPanel.addView(smartTiles, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        FrameLayout countdownTrack = new FrameLayout(this);
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setColor(cLine);
+        trackBg.setCornerRadius(dp(2));
+        countdownTrack.setBackground(trackBg);
+        countdownFill = new View(this);
+        GradientDrawable fillBg = new GradientDrawable();
+        fillBg.setColor(cAccent);
+        fillBg.setCornerRadius(dp(2));
+        countdownFill.setBackground(fillBg);
+        countdownFill.setPivotX(0f);
+        countdownTrack.addView(countdownFill, new FrameLayout.LayoutParams(MATCH, MATCH));
+        metricsPanel.addView(countdownTrack, lp(MATCH, dp(2), 6));
+
+        metricsPanel.setVisibility(View.GONE);
+        heroCard.addView(metricsPanel, lp(MATCH, WRAP, 7));
+
+        checkLine = tnum(emojiText("", 11.5f, cMuted, fMedium));
+        checkLine.setGravity(Gravity.CENTER);
+        heroCard.addView(checkLine, lp(MATCH, WRAP, 6));
+        root.addView(heroCard, lp(MATCH, WRAP, 8));
+
+        // Карточка маршрутизации (компактная ~110 dp, сегменты 42 dp, 1-строчная подсказка + (i))
+        LinearLayout modeCard = new LinearLayout(this);
+        modeCard.setOrientation(LinearLayout.VERTICAL);
+        modeCard.setBackground(glass(20));
+        elevateCard(modeCard);
+        modeCard.setPadding(dp(12), dp(6), dp(12), dp(8));
+
         LinearLayout modeHead = new LinearLayout(this);
         modeHead.setGravity(Gravity.CENTER_VERTICAL);
         modeHead.addView(sectionTitle("Что идёт через VPN"), new LinearLayout.LayoutParams(0, WRAP, 1));
         LinearLayout rc = new LinearLayout(this);
         rc.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable chipBg = glass(99);
-        chipBg.setStroke(dp(1), cAccentBorder);
-        rc.setBackground(chipBg);
-        rc.setMinimumHeight(dp(36));
-        rc.setPadding(dp(10), dp(6), dp(8), dp(6));
-        TextView rcFlag = emojiText("🇷🇺", 14, cText, Typeface.DEFAULT);
-        rcFlag.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        rc.addView(rcFlag);
-        ruAppsSub = text("", 12.5f, cText, fBold);
+        rc.setMinimumHeight(dp(34));
+        rc.setPadding(dp(8), 0, dp(4), 0);
+        FlagView ruFlag = new FlagView(this, "RU", dark);
+        LinearLayout.LayoutParams rfp = new LinearLayout.LayoutParams(dp(18), dp(12));
+        rc.addView(ruFlag, rfp);
+        ruAppsSub = text("", 12f, cMuted, fMedium);
         ruAppsSub.setPadding(dp(6), 0, 0, 0);
         rc.addView(ruAppsSub);
-        Ico rcChev = new Ico(this, "chevR", cAccent, 2f);
-        LinearLayout.LayoutParams rcp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        Ico rcChev = new Ico(this, "chevR", cAccentText, 2f);
+        LinearLayout.LayoutParams rcp = new LinearLayout.LayoutParams(dp(13), dp(13));
         rcp.leftMargin = dp(3);
         rc.addView(rcChev, rcp);
         rc.setOnClickListener(v -> showExcludedApps());
         ruChip = rc;
         modeHead.addView(rc);
-        root.addView(modeHead, lp(MATCH, WRAP, 14));
+        modeCard.addView(modeHead);
+
+        modeWrap = new FrameLayout(this);
+        GradientDrawable segBg = new GradientDrawable();
+        segBg.setColor(cSegBg);
+        segBg.setCornerRadius(dp(13));
+        modeWrap.setBackground(segBg);
+        modeWrap.setPadding(dp(3), dp(3), dp(3), dp(3));
+        modeWrap.setClipChildren(true);
+        modeWrap.setClipToPadding(true);
+
+        modeThumb = new View(this);
+        GradientDrawable thBg = new GradientDrawable();
+        thBg.setColor(cSegActive);
+        thBg.setCornerRadius(dp(10));
+        modeThumb.setBackground(thBg);
+        if (!dark) {
+            modeThumb.setElevation(dp(2));
+            modeThumb.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        }
+        modeWrap.addView(modeThumb, new FrameLayout.LayoutParams(0, dp(42)));
 
         modeRow = new LinearLayout(this);
-        modeRow.setBackground(glass(16));
-        modeRow.setPadding(dp(3), dp(3), dp(3), dp(3));
-        root.addView(modeRow, lp(MATCH, WRAP, 8));
+        modeWrap.addView(modeRow, new FrameLayout.LayoutParams(MATCH, WRAP));
+        modeWrap.addOnLayoutChangeListener((v, l, t2, r, bt, ol, ot, or, ob) -> {
+            if (r - l != or - ol) positionModeThumb(false);
+        });
+        modeCard.addView(modeWrap, lp(MATCH, WRAP, 2));
 
         LinearLayout modeDescRow = new LinearLayout(this);
         modeDescRow.setGravity(Gravity.CENTER_VERTICAL);
-        modeDesc = text("", 12.5f, cMuted, fRegular);
+        modeDesc = text("", 12f, cDim, fRegular);
         modeDesc.setPadding(dp(4), 0, dp(4), 0);
-        modeDesc.setLineSpacing(0, 1.15f);
+        modeDesc.setSingleLine(true);
+        modeDesc.setEllipsize(TextUtils.TruncateAt.END);
         modeDescRow.addView(modeDesc, new LinearLayout.LayoutParams(0, WRAP, 1));
         FrameLayout mw = new FrameLayout(this);
         modeMoreIco = new Ico(this, "info", cMuted, 2f);
-        mw.addView(modeMoreIco, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        mw.addView(modeMoreIco, new FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER));
         mw.setOnClickListener(v -> { routeMore = !routeMore; render(); });
         modeMoreWrap = mw;
-        modeDescRow.addView(mw, new LinearLayout.LayoutParams(dp(36), dp(36)));
-        root.addView(modeDescRow, lp(MATCH, WRAP, 6));
+        modeDescRow.addView(mw, new LinearLayout.LayoutParams(dp(36), dp(32)));
+        modeCard.addView(modeDescRow, lp(MATCH, WRAP, 2));
 
-        modeMore = text("", 12.5f, cMuted, fRegular);
-        modeMore.setPadding(dp(4), dp(4), dp(4), 0);
+        modeMore = text("", 11.5f, cMuted, fRegular);
+        modeMore.setPadding(dp(4), dp(2), dp(4), dp(2));
         modeMore.setLineSpacing(0, 1.15f);
-        root.addView(modeMore, lp(MATCH, WRAP, 0));
+        modeCard.addView(modeMore, lp(MATCH, WRAP, 0));
+        root.addView(modeCard, lp(MATCH, WRAP, 8));
 
         // Серверы: заголовок, поиск, проверка задержки
         LinearLayout sh = new LinearLayout(this);
         sh.setGravity(Gravity.CENTER_VERTICAL);
-        TextView st = text("Серверы", 18, cText, fBlack);
+        TextView st = text("Серверы", 16.5f, cText, fBold);
         sh.addView(st, new LinearLayout.LayoutParams(0, WRAP, 1));
-        sh.addView(iconButton("search", "Поиск сервера", false, v -> toggleSearch()));
+        View searchBtn = iconButton("search", "Поиск сервера", false, v -> toggleSearch());
+        searchBtn.setMinimumWidth(dp(40));
+        searchBtn.setMinimumHeight(dp(40));
+        searchBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        sh.addView(searchBtn);
         sh.addView(hgap(4));
         LinearLayout pb = new LinearLayout(this);
         pb.setGravity(Gravity.CENTER);
-        pb.setPadding(dp(12), 0, dp(14), 0);
-        pb.setBackground(glass(14));
-        pb.setMinimumHeight(dp(44));
-        pb.setMinimumWidth(dp(88));
+        pb.setPadding(dp(12), 0, dp(13), 0);
+        pb.setBackground(tileBg(99));
+        pb.setMinimumHeight(dp(38));
+        pb.setMinimumWidth(dp(82));
         pingBtnIco = new Ico(this, "gauge", cText, 2f);
-        pb.addView(pingBtnIco, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        pingBtnText = text("", 13.5f, cText, fBold);
-        pingBtnText.setPadding(dp(7), 0, 0, 0);
+        pb.addView(pingBtnIco, new LinearLayout.LayoutParams(dp(16), dp(16)));
+        pingBtnText = text("", 12.5f, cText, fBold);
+        pingBtnText.setPadding(dp(6), 0, 0, 0);
         pb.addView(pingBtnText);
         pb.setOnClickListener(v -> { if (pinging) { pingCancelled = true; Probe.cancelPing(); } else pingAll(); });
-        sh.addView(pb, new LinearLayout.LayoutParams(WRAP, dp(44)));
-        root.addView(sh, lp(MATCH, WRAP, 10));
-        pingProgress = text("", 12, cAccent, fMedium);
-        pingProgress.setPadding(dp(4), dp(2), dp(4), dp(2));
+        sh.addView(pb, new LinearLayout.LayoutParams(WRAP, dp(38)));
+        root.addView(sh, lp(MATCH, WRAP, 8));
+        pingProgress = tnum(text("", 12f, cAccentText, fMedium));
+        pingProgress.setGravity(Gravity.CENTER_VERTICAL);
+        pingProgress.setPadding(dp(4), dp(4), dp(4), dp(4));
         pingProgress.setOnClickListener(v -> { if (!pinging && sortSnapshot != null) { sortSnapshot = null; lastPingResult = ""; render(); fillServers(); } });
-        root.addView(pingProgress, lp(MATCH, WRAP, 2));
+        root.addView(pingProgress, lp(MATCH, WRAP, 0));
         pingVpnHint = text("Проверка может идти через другой VPN", 12, cWarn, fMedium);
         pingVpnHint.setPadding(dp(4), 0, dp(4), dp(2));
         root.addView(pingVpnHint, lp(MATCH, WRAP, 2));
@@ -538,9 +753,9 @@ public final class MainActivity extends Activity {
 
         serverBox = new LinearLayout(this);
         serverBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(serverBox, lp(MATCH, WRAP, 10));
+        root.addView(serverBox, lp(MATCH, WRAP, 6));
 
-        trafficLine = text("", 12.5f, cDim, fRegular);
+        trafficLine = tnum(text("", 12.5f, cDim, fRegular));
         trafficLine.setGravity(Gravity.CENTER);
         root.addView(trafficLine, lp(MATCH, WRAP, 20));
 
@@ -711,80 +926,114 @@ public final class MainActivity extends Activity {
         }
         sub2.setVisibility(showSel || showAutoSub ? View.VISIBLE : View.GONE);
 
-        // Кнопки — только при включённом VPN: проверка связи и скорость
-        String key = on ? "on" : "off";
-        if (!key.equals(actions.getTag())) {
-            actions.setTag(key);
-            actions.removeAllViews();
-            if (on) {
-                View a = pill("link", "Проверить связь", v -> runCheck()), b = pill("gauge", "Скорость", v -> runSpeed());
-                actions.addView(a, new LinearLayout.LayoutParams(0, WRAP, 1));
-                actions.addView(hgap(8));
-                actions.addView(b, new LinearLayout.LayoutParams(0, WRAP, 1));
-                // После разметки выравниваем высоту: если текст перенёсся, вторая кнопка становится такой же
-                actions.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> {
-                    int hh = Math.max(a.getHeight(), b.getHeight());
-                    if (hh > 0 && (a.getMinimumHeight() != hh || b.getMinimumHeight() != hh) && a.getHeight() != b.getHeight()) {
-                        a.setMinimumHeight(hh); b.setMinimumHeight(hh);
-                        actions.post(actions::requestLayout);
-                    }
-                });
+        // A2: 1-строчная сводка в покое, компактные плитки 38/62 по тапу с автоскрытием 6 с
+        if (!on) {
+            cancelMetricsAutoHide();
+            metricsExpanded = false;
+            metricsSummaryRow.setVisibility(View.GONE);
+            metricsPanel.setVisibility(View.GONE);
+            lastLatTarget = -1;
+            lastDownTarget = -1;
+            lastUpTarget = -1;
+            cancelMetricAnims();
+        } else {
+            long checkMs = DanyaVpnService.checkMs;
+            boolean checking = DanyaVpnService.health == DanyaVpnService.Health.CHECKING;
+            boolean failed = DanyaVpnService.health == DanyaVpnService.Health.FAILED;
+            int dotCol = checking ? cDim : (failed || checkMs < 0) ? cErr : checkMs > 0 ? msColor(checkMs) : cDim;
+            if (summaryDot.getBackground() instanceof GradientDrawable) ((GradientDrawable) summaryDot.getBackground()).setColor(dotCol);
+            summaryLatTb.setText(checkMs > 0 ? checkMs + NB + "мс" : checking ? "…" : "—");
+            summaryLatTb.setTextColor(checkMs > 0 ? cText : cDim);
+            metricsSummaryRow.setVisibility(metricsExpanded ? View.GONE : View.VISIBLE);
+            metricsPanel.setVisibility(metricsExpanded ? View.VISIBLE : View.GONE);
+
+            // Левая плитка (38%): Задержка (без ↻ и без времени)
+            if (latDot.getBackground() instanceof GradientDrawable) ((GradientDrawable) latDot.getBackground()).setColor(dotCol);
+            if (checkMs > 0) {
+                animateNumber(latValTb, checkMs, lastLatTarget, true, 0);
+                lastLatTarget = checkMs;
+                latValTb.setTextColor(cText);
+                latUnitTb.setVisibility(View.VISIBLE);
+            } else {
+                if (latAnim != null) { latAnim.cancel(); latAnim = null; }
+                lastLatTarget = -1;
+                latValTb.setText(checking ? "…" : "—");
+                latValTb.setTextColor(cDim);
+                latUnitTb.setVisibility(View.GONE);
+            }
+
+            // Правая плитка (62%): Скорость · Мбит/с (без ↻, ↓ | ↑ в одну строку)
+            if (speeding) {
+                spdValsBox.setVisibility(View.GONE);
+                spdWaitTb.setVisibility(View.VISIBLE);
+                lastDownTarget = -1;
+                lastUpTarget = -1;
+            } else {
+                spdValsBox.setVisibility(View.VISIBLE);
+                spdWaitTb.setVisibility(View.GONE);
+                if (speedDown >= 0) {
+                    animateNumber(spdDownVal, speedDown, lastDownTarget, false, 1);
+                    lastDownTarget = speedDown;
+                    spdDownVal.setTextColor(cText);
+                } else {
+                    if (downAnim != null) { downAnim.cancel(); downAnim = null; }
+                    lastDownTarget = -1;
+                    spdDownVal.setText("—");
+                    spdDownVal.setTextColor(cDim);
+                }
+                if (speedUp >= 0) {
+                    animateNumber(spdUpVal, speedUp, lastUpTarget, false, 2);
+                    lastUpTarget = speedUp;
+                    spdUpVal.setTextColor(cText);
+                } else {
+                    if (upAnim != null) { upAnim.cancel(); upAnim = null; }
+                    lastUpTarget = -1;
+                    spdUpVal.setText("—");
+                    spdUpVal.setTextColor(cDim);
+                }
             }
         }
-        actions.setVisibility(on ? View.VISIBLE : View.GONE);
-        if (!on) showLinkMetrics = false;
 
-        boolean hasSpeed = on && !speeding && (speedDown >= 0 || speedUp >= 0);
-        long checkMs = DanyaVpnService.checkMs;
-        results.setVisibility(hasSpeed ? View.VISIBLE : View.GONE);
-        if (hasSpeed) {
-            String down = speedDown >= 0 ? String.format(Locale.US, "%.0f", speedDown) : "—";
-            String up = speedUp >= 0 ? String.format(Locale.US, "%.0f", speedUp) : "—";
-            speedSummary.setText("Скорость ↓ " + down + " · ↑ " + up + NB + "Мбит/с  " + (speedDetailsOpen ? "▴" : "▾"));
-            speedSummary.setContentDescription("Загрузка " + down + ", отдача " + up + " Мбит/с. " +
-                    (speedDetailsOpen ? "Скрыть подробности" : "Показать подробности"));
-        }
-        // Итог проверки: успех — под статусом; ход измерений, время замера и ошибки — под показателями
-        boolean good = on && DanyaVpnService.health == DanyaVpnService.Health.OK;
+        // Под плитками — диагностика ошибок, ход проверок и сообщения Updater
+        boolean failed = on && DanyaVpnService.health == DanyaVpnService.Health.FAILED;
         String testedAt = on && DanyaVpnService.checkedAt > 0
                 ? new SimpleDateFormat("HH:mm", Locale.US).format(new Date(DanyaVpnService.checkedAt)) : "";
-        String ping = showLinkMetrics && checkMs > 0 ? " · " + checkMs + NB + "мс" : "";
-        statText.setText(good ? (ping.isEmpty() ? "Связь проверена в " + testedAt : "Отклик через VPN" + ping + " · " + testedAt) : "");
-        // Пока подключено, место под строку проверки держим всегда — кнопки под пальцем не сдвигаются
-        statLine.setVisibility(good ? View.VISIBLE : on ? View.INVISIBLE : View.GONE);
-        // Под показателями: ход/ошибка проверки связи, иначе — ход или время замера скорости (проверка связи его не стирает)
-        boolean failed = on && DanyaVpnService.health == DanyaVpnService.Health.FAILED;
         String diagnostic = failed ? DanyaVpnService.healthDetail + " · " + testedAt : "";
-        boolean showSpeedNote = on && (speeding || speedNoteKind == 3 || (hasSpeed && speedDetailsOpen));
+        boolean showSpeedNote = on && !speeding && speedNoteKind == 3;
         String note = !lastCheck.isEmpty() ? lastCheck : !diagnostic.isEmpty() ? diagnostic : showSpeedNote ? speedNote : "";
         checkLine.setText(note);
         checkLine.setTextColor((!lastCheck.isEmpty() ? lastCheckKind == 3 : failed || speedNoteKind == 3) ? cErr : cMuted);
         checkLine.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
 
-        // Маршрут: сегменты и пояснение под выбранным
+        // Маршрут: скользящая пилюля + компактные сегменты 42 dp
         if (modeRow.getChildCount() == 0) {
             for (int i = 0; i < 3; i++) {
                 final String k = Prefs.MODES[i][0];
-                TextView c = text(i == 0 ? "Только ИИ" : i == 1 ? "Кроме РФ" : "Всё", 14, cText, fBold);
+                TextView c = text(i == 0 ? "Только ИИ" : i == 1 ? "Кроме РФ" : "Всё", 13f, cText, fBold);
                 c.setGravity(Gravity.CENTER);
-                c.setMaxLines(2);
-                c.setPadding(dp(4), dp(12), dp(4), dp(12));
-                c.setMinHeight(dp(44));
+                c.setMaxLines(1);
+                c.setSingleLine(true);
+                c.setMinHeight(dp(42));
                 c.setOnClickListener(v -> setMode(k));
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, MATCH, 1);
-                if (i > 0) p.leftMargin = dp(3);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
                 modeRow.addView(c, p);
             }
         }
+        int activeIdx = 1;
         for (int i = 0; i < 3; i++) {
             boolean sel = Prefs.MODES[i][0].equals(prefs.mode());
+            if (sel) activeIdx = i;
             TextView c = (TextView) modeRow.getChildAt(i);
-            c.setBackground(sel ? accent(13) : null);
-            c.setTextColor(sel ? cAccent : cMuted);
+            c.setTextColor(sel ? (dark ? cText : cAccentText) : cMuted);
+            c.setTypeface(sel ? fBold : fMedium);
             c.setSelected(sel);
         }
+        boolean animThumb = lastModeIdx >= 0 && lastModeIdx != activeIdx;
+        lastModeIdx = activeIdx;
+        positionModeThumb(animThumb);
+
         modeDesc.setText(routeText(prefs.mode()));
-        if (modeMoreIco != null) modeMoreIco.setColor(routeMore ? cAccent : cMuted);
+        if (modeMoreIco != null) modeMoreIco.setColor(routeMore ? cAccentText : cMuted);
         if (modeMoreWrap != null) modeMoreWrap.setContentDescription(routeMore ? "Скрыть подробности режима" : "Подробнее о режиме");
         modeMore.setText(routeMore ? routeDetails(prefs.mode()) : "");
         modeMore.setVisibility(routeMore ? View.VISIBLE : View.GONE);
@@ -812,7 +1061,54 @@ public final class MainActivity extends Activity {
             showCheck(ur, ur.startsWith("Не удалось") || ur.startsWith("Обновления проверяются") ? 3 : 0);
         }
         // Метка «Подключён» зависит от состояния VPN — перерисовываем список при его смене
+        String key = on ? "on" : "off";
         if (!key.equals(serverBox.getTag())) { serverBox.setTag(key); fillServers(); }
+    }
+
+    private void positionModeThumb(boolean animate) {
+        if (modeWrap == null || modeThumb == null) return;
+        int innerW = modeWrap.getWidth() - modeWrap.getPaddingLeft() - modeWrap.getPaddingRight();
+        if (innerW <= 0) {
+            modeWrap.post(() -> positionModeThumb(false));
+            return;
+        }
+        int segW = innerW / 3;
+        int segH = dp(42);
+        ViewGroup.LayoutParams lp = modeThumb.getLayoutParams();
+        if (lp.width != segW || lp.height != segH) {
+            lp.width = segW;
+            lp.height = segH;
+            modeThumb.setLayoutParams(lp);
+        }
+        float targetX = Math.max(0, lastModeIdx) * segW;
+        if (animate) {
+            modeThumb.animate().translationX(targetX).setDuration(220)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
+        } else {
+            modeThumb.animate().cancel();
+            modeThumb.setTranslationX(targetX);
+        }
+    }
+
+    private void animateNumber(TextView tv, double target, double prevTarget, boolean isInt, int slot) {
+        if (Math.abs(target - prevTarget) < 0.05) {
+            tv.setText(isInt ? String.valueOf(Math.round(target)) : String.format(Locale.US, "%.0f", target));
+            return;
+        }
+        float start = prevTarget >= 0 ? (float) prevTarget : 0f;
+        ValueAnimator existing = slot == 0 ? latAnim : slot == 1 ? downAnim : upAnim;
+        if (existing != null) existing.cancel();
+        ValueAnimator anim = ValueAnimator.ofFloat(start, (float) target);
+        anim.setDuration(420);
+        anim.setInterpolator(new android.view.animation.DecelerateInterpolator(2f));
+        anim.addUpdateListener(a -> {
+            float v = (float) a.getAnimatedValue();
+            tv.setText(String.valueOf(Math.round(v)));
+        });
+        anim.start();
+        if (slot == 0) latAnim = anim;
+        else if (slot == 1) downAnim = anim;
+        else upAnim = anim;
     }
 
     /** Лёгкое обновление раз в секунду: строка «сервер · в сети» и трафик. */
@@ -821,24 +1117,51 @@ public final class MainActivity extends Activity {
         DanyaVpnService.State st = DanyaVpnService.state;
         boolean on = st == DanyaVpnService.State.ON;
         if (st == DanyaVpnService.State.ERROR) {
+            subFlag.setVisibility(View.GONE);
             sub.setTextColor(cErr);
             sub.setText(DanyaVpnService.message);
         } else if (on) {
             sub.setTextColor(cMuted);
             long s = (System.currentTimeMillis() - DanyaVpnService.since) / 1000;
             String up = s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format(Locale.US, "%02d:%02d", s / 60, s % 60);
-            String srv = DanyaVpnService.autoConnected
-                    ? "Авто · Быстрейший"
-                    : DanyaVpnService.serverHost;
-            sub.setText((srv == null || srv.isEmpty() ? "" : srv + " · ") + "в сети " + up);
+            if (DanyaVpnService.autoConnected) {
+                subFlag.setVisibility(View.GONE);
+                sub.setText("Авто · Быстрейший · в сети " + up);
+            } else {
+                String srv = DanyaVpnService.serverHost;
+                if (srv != null && !srv.isEmpty()) {
+                    String[] f = splitFlag(srv);
+                    if (FlagView.parseIso(f[0]) != null) {
+                        subFlag.setFlag(f[0], dark);
+                        subFlag.setVisibility(View.VISIBLE);
+                        sub.setText((f[1].isEmpty() ? srv : f[1]) + " · в сети " + up);
+                    } else {
+                        subFlag.setVisibility(View.GONE);
+                        sub.setText(srv + " · в сети " + up);
+                    }
+                } else {
+                    subFlag.setVisibility(View.GONE);
+                    sub.setText("в сети " + up);
+                }
+            }
             if (DanyaVpnService.autoConnected && !DanyaVpnService.activeAutoNames.isEmpty()) {
                 sub2.setText(autoReserveSummary("Резерв Топ-3: "));
                 sub2.setVisibility(View.VISIBLE);
             }
         } else if (st == DanyaVpnService.State.CONNECTING) {
             sub.setTextColor(cMuted);
-            sub.setText(prefs.selectedName());
+            String nm = prefs.selectedName();
+            String[] f = splitFlag(nm);
+            if (FlagView.parseIso(f[0]) != null) {
+                subFlag.setFlag(f[0], dark);
+                subFlag.setVisibility(View.VISIBLE);
+                sub.setText(f[1].isEmpty() ? nm : f[1]);
+            } else {
+                subFlag.setVisibility(View.GONE);
+                sub.setText(nm);
+            }
         } else {
+            subFlag.setVisibility(View.GONE);
             sub.setTextColor(cMuted);
             sub.setText(prefs.link().isEmpty() ? "Нет сервера — нажмите ＋ вверху" : "Нажмите, чтобы включить VPN");
         }
@@ -849,9 +1172,9 @@ public final class MainActivity extends Activity {
     /** Короткое пояснение к маршруту. */
     private static String routeText(String mode) {
         switch (mode) {
-            case "ai": return "ИИ-сервисы и заблокированное — через VPN. Остальное — напрямую.";
-            case "full": return "Весь интернет — через VPN.";
-            default: return "Российские сайты — напрямую. Остальные — через VPN.";
+            case "ai": return "ИИ и заблокированное — через VPN";
+            case "full": return "Весь интернет — через VPN";
+            default: return "РФ напрямую, остальное — через VPN";
         }
     }
 
@@ -1042,7 +1365,7 @@ public final class MainActivity extends Activity {
                     else if (!p.isEmpty()) subline.append(" · ").append(p.replaceFirst("^до ", "до "));
                 }
             } else if (!extra.isEmpty()) subline.append(" · ").append(extra);
-            if (!left.isEmpty()) subline.append('\n').append(left);
+            if (!left.isEmpty()) subline.append(" · ").append(left);
             List<Prefs.Server> shown = new ArrayList<>();
             for (Prefs.Server s : ordered(sb.servers, pings, favs)) if (matches(s, title)) shown.add(s);
             if (searching && shown.isEmpty()) continue;
@@ -1180,6 +1503,7 @@ public final class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setBackground(glass(22));
+        elevateCard(c);
         c.setPadding(dp(6), dp(6), dp(6), dp(6));
         return c;
     }
@@ -1192,9 +1516,9 @@ public final class MainActivity extends Activity {
                              View.OnClickListener toggle, View.OnClickListener menu) {
         LinearLayout h = new LinearLayout(this);
         h.setGravity(Gravity.CENTER_VERTICAL);
-        h.setPadding(dp(10), dp(8), 0, dp(8));
+        h.setPadding(dp(8), dp(6), 0, dp(6));
         String letter = title.isEmpty() ? "•" : title.substring(0, 1).toUpperCase();
-        TextView ic = text(letter, 14, cAccent, fBlack);
+        TextView ic = text(letter, 13, cAccent, fBlack);
         ic.setGravity(Gravity.CENTER);
         GradientDrawable av = new GradientDrawable();
         av.setShape(GradientDrawable.OVAL);
@@ -1202,36 +1526,33 @@ public final class MainActivity extends Activity {
         av.setStroke(dp(1), cAccentBorder);
         ic.setBackground(av);
         ic.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        h.addView(ic, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        h.addView(ic, new LinearLayout.LayoutParams(dp(30), dp(30)));
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
-        mid.setPadding(dp(11), 0, dp(4), 0);
-        TextView t = text(title, 16, cText, fBlack);
+        mid.setPadding(dp(10), 0, dp(4), 0);
+        TextView t = text(title, 15, cText, fBlack);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         mid.addView(t);
-        // Сведения по строкам: «51 сервер · до 22.02.2027» / «Осталось 2,9 ТБ» / итог проверки
-        TextView s = text(subline, 12.5f, cMuted, fMedium);
-        s.setMaxLines(4);
-        s.setLineSpacing(dp(2), 1f);
-        mid.addView(s, lp(WRAP, WRAP, 3));
         boolean busy = pinging && (groupId.equals(pingingGroup) || "all".equals(pingingGroup));
-        String pi = busy ? "Проверяю задержку…" : pingInfo;
-        if (pi != null) {
-            TextView p = text(pi, 12.5f, busy ? cAccent : cMuted, fMedium);
-            p.setMaxLines(3);
-            p.setEllipsize(TextUtils.TruncateAt.END);
-            mid.addView(p, lp(WRAP, WRAP, 2));
-        }
+        String meta = busy ? "Проверяю задержку…" : subline + (pingInfo != null ? " · " + pingInfo : "");
+        TextView s = text(meta, 11.5f, busy ? cAccent : cMuted, fMedium);
+        s.setMaxLines(2);
+        s.setLineSpacing(0, 1.15f);
+        s.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(s, lp(WRAP, WRAP, 2));
         h.addView(mid, new LinearLayout.LayoutParams(0, WRAP, 1));
         View m = iconButton("dots", "Действия с группой " + title, false, menu);
+        m.setMinimumWidth(dp(40));
+        m.setMinimumHeight(dp(40));
+        m.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         h.addView(m);
         Ico chev = new Ico(this, collapsed ? "chevR" : "chevD", cMuted, 2.2f);
-        chev.setPadding(dp(14), dp(14), dp(14), dp(14));
+        chev.setPadding(dp(10), dp(12), dp(10), dp(12));
         chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        h.addView(chev, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        h.addView(chev, new LinearLayout.LayoutParams(dp(36), dp(40)));
         h.setOnClickListener(toggle);
-        h.setContentDescription(title + ", " + subline.replace('\n', ' ') + (pingInfo != null ? ", " + pingInfo : "") + (collapsed ? ", свёрнуто" : ", раскрыто"));
+        h.setContentDescription(title + ", " + meta + (collapsed ? ", свёрнуто" : ", раскрыто"));
         return h;
     }
 
@@ -1447,13 +1768,15 @@ public final class MainActivity extends Activity {
     private View serverRow(Prefs.Server s, boolean sel, Long ms, boolean fav) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(11), dp(12), dp(11));
-        row.setMinimumHeight(dp(56));
-        if (sel) row.setBackground(accent(16));
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        row.setMinimumHeight(dp(52));
+        // Активный сервер: мягкая мятная заливка БЕЗ левой рамки и без обводки
+        if (sel) row.setBackground(rowActiveBg(15));
         String[] f = splitFlag(s.name);
-        TextView flag = emojiText(f[0], 21, cText, Typeface.DEFAULT);
-        flag.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(flag, new LinearLayout.LayoutParams(dp(36), WRAP));
+        FlagView flag = new FlagView(this, f[0], dark);
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(dp(24), dp(16));
+        fp.rightMargin = dp(12);
+        row.addView(flag, fp);
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
         String d = describe(s.link);
@@ -1470,28 +1793,25 @@ public final class MainActivity extends Activity {
             sp.rightMargin = dp(5);
             nl.addView(star, sp);
         }
-        TextView n = text(nm, 15, cText, fBold);
+        TextView n = text(nm, 14.5f, cText, sel ? fBold : fMedium);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
         nl.addView(n, new LinearLayout.LayoutParams(0, WRAP, 1));
         mid.addView(nl);
-        mid.addView(text(d, 12, cMuted, fRegular), lp(WRAP, WRAP, 3));
+        mid.addView(text(d, 12, cDim, fRegular), lp(WRAP, WRAP, 2));
         row.addView(mid, new LinearLayout.LayoutParams(0, WRAP, 1));
         boolean connected = DanyaVpnService.state == DanyaVpnService.State.ON && s.link.equals(DanyaVpnService.serverLink);
         if (connected) {
-            TextView b = text("Подключён", 11.5f, cAccent, fBold);
+            TextView b = text("Подключён", 11f, cAccentText, fBold);
             b.setPadding(dp(9), dp(4), dp(9), dp(4));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(99));
-            bg.setStroke(dp(1), cAccentBorder);
-            b.setBackground(bg);
+            b.setBackground(pillBg(99));
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(WRAP, WRAP);
             bp.rightMargin = dp(10);
             row.addView(b, bp);
         }
-        String msT = ms == null ? "" : ms < 0 ? "Проверка не прошла" : ms + NB + "мс";
-        TextView m = text(msT, ms != null && ms < 0 ? 12f : 13.5f,
-                ms == null ? cMuted : ms < 0 ? cDim : msColor(ms), fBold);
+        String msT = ms == null ? "" : ms < 0 ? "Нет" : ms + NB + "мс";
+        TextView m = tnum(text(msT, ms != null && ms < 0 ? 12f : 13.5f,
+                ms == null ? cMuted : ms < 0 ? cDim : msColor(ms), fBold));
         row.addView(m);
         row.setContentDescription(nm + ", " + d + (connected ? ", подключён" : sel ? ", выбран" : "") + (msT.isEmpty() ? "" : ", " + msT));
         return row;
@@ -1526,6 +1846,8 @@ public final class MainActivity extends Activity {
 
     /** Смена сервера: старые результаты замеров относились к прежнему — сбрасываем. */
     private void afterSelect() {
+        cancelMetricsAutoHide();
+        metricsExpanded = false;
         speedDown = -1; speedUp = -1; lastCheck = ""; speedNote = "";
         if (scroll != null) scrollY = scroll.getScrollY();
         fillServers();
@@ -1859,6 +2181,8 @@ public final class MainActivity extends Activity {
     private void toggle() {
         DanyaVpnService.State st = DanyaVpnService.state;
         if (st == DanyaVpnService.State.ON || st == DanyaVpnService.State.CONNECTING) {
+            cancelMetricsAutoHide();
+            metricsExpanded = false;
             DanyaVpnService.stop(this);
             return;
         }
@@ -1868,10 +2192,66 @@ public final class MainActivity extends Activity {
         else DanyaVpnService.start(this);
     }
 
-    private void runCheck() {
-        showLinkMetrics = true;
+    private void beginHeroTransition() {
+        if (heroCard == null || !(heroCard.getParent() instanceof ViewGroup)) return;
+        AutoTransition tr = new AutoTransition();
+        tr.setDuration(240);
+        if (modeWrap != null) tr.excludeChildren(modeWrap, true);
+        if (modeWrap != null) tr.excludeTarget(modeWrap, true);
+        if (modeThumb != null) tr.excludeTarget(modeThumb, true);
+        TransitionManager.beginDelayedTransition((ViewGroup) heroCard.getParent(), tr);
+    }
+
+    private void cancelMetricsAutoHide() {
+        ui.removeCallbacks(hideMetricsTask);
+        if (countdownAnim != null) {
+            countdownAnim.cancel();
+            countdownAnim = null;
+        }
+    }
+
+    private void scheduleMetricsAutoHide() {
+        cancelMetricsAutoHide();
+        if (DanyaVpnService.state != DanyaVpnService.State.ON || !metricsExpanded || speeding) return;
+        if (countdownFill != null) {
+            countdownFill.setPivotX(0f);
+            countdownFill.setScaleX(1f);
+            countdownAnim = ValueAnimator.ofFloat(1f, 0f);
+            countdownAnim.setDuration(METRICS_HIDE_MS);
+            countdownAnim.setInterpolator(new LinearInterpolator());
+            countdownAnim.addUpdateListener(a -> {
+                if (countdownFill != null) {
+                    countdownFill.setPivotX(0f);
+                    countdownFill.setScaleX((float) a.getAnimatedValue());
+                }
+            });
+            countdownAnim.start();
+        }
+        ui.postDelayed(hideMetricsTask, METRICS_HIDE_MS);
+    }
+
+    private void collapseMetrics(boolean animate) {
+        cancelMetricsAutoHide();
+        if (!metricsExpanded) return;
+        metricsExpanded = false;
+        if (animate) beginHeroTransition();
+        render();
+    }
+
+    private void triggerMeasureFromHero() {
+        if (DanyaVpnService.state != DanyaVpnService.State.ON) return;
+        cancelMetricsAutoHide();
+        if (!metricsExpanded) {
+            beginHeroTransition();
+            metricsExpanded = true;
+        }
+        if (countdownFill != null) {
+            countdownFill.setPivotX(0f);
+            countdownFill.setScaleX(1f);
+        }
         lastCheck = "";
-        DanyaVpnService.checkNow();
+        runSpeed();
+        render();
     }
 
     private void speedNote(String s, int kind) { speedNote = s; speedNoteKind = kind; render(); }
@@ -1879,17 +2259,28 @@ public final class MainActivity extends Activity {
     private void runSpeed() {
         if (speeding) return;
         speeding = true;
-        speedDetailsOpen = false;
         speedDown = -1; speedUp = -1;
         speedNote("Меряю скорость… (до 20 секунд)", 0);
         new Thread(() -> {
-            double[] r = Probe.speed();
+            double[] r = {-1, -1};
+            Probe.speeding = true;
+            try {
+                // Сначала чистый замер задержки (до нагрузки), чтобы тест скорости не раздувал пинг
+                DanyaVpnService.checkNowSync();
+                r = Probe.speed();
+            } finally {
+                Probe.speeding = false;
+            }
+            final double[] res = r;
             ui.post(() -> {
                 speeding = false;
-                speedDown = r[0]; speedUp = r[1];
+                speedDown = res[0]; speedUp = res[1];
                 // Ошибка теста скорости — не отключение VPN
-                if (r[0] < 0 && r[1] < 0) speedNote("Скорость измерить не удалось. Подключение при этом не разорвано", 3);
+                if (res[0] < 0 && res[1] < 0) speedNote("Скорость измерить не удалось. Подключение при этом не разорвано", 3);
                 else speedNote("Измерено в " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date()) + " · " + DanyaVpnService.serverHost, 0);
+                if (DanyaVpnService.state == DanyaVpnService.State.ON && metricsExpanded) {
+                    scheduleMetricsAutoHide();
+                }
             });
         }, "danya-speed").start();
     }
@@ -1924,9 +2315,8 @@ public final class MainActivity extends Activity {
             if (v > 0) { ok++; if (v < best) best = v; }
         }
         if (known == 0) return null;
-        // Время проверки — в меню группы, чтобы шапка не росла
-        if (ok == 0) return "Проверка не прошла · 0/" + known;
-        return "Ответили " + ok + "/" + list.size() + " · минимум" + NB + best + NB + "мс";
+        if (ok == 0) return "нет ответа";
+        return "от" + NB + best + NB + "мс";
     }
 
     /**
@@ -2140,8 +2530,9 @@ public final class MainActivity extends Activity {
         TextView[] chips = {chipRu, chipSel, chipAll};
         for (int i = 0; i < chips.length; i++) {
             chips[i].setGravity(Gravity.CENTER);
-            chips[i].setPadding(dp(6), dp(9), dp(6), dp(9));
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, WRAP, 1);
+            chips[i].setMinimumHeight(dp(48));
+            chips[i].setPadding(dp(6), 0, dp(6), 0);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(48), 1);
             if (i > 0) cp.leftMargin = dp(6);
             chipsRow.addView(chips[i], cp);
         }
@@ -2358,8 +2749,8 @@ public final class MainActivity extends Activity {
             settingsAction(updates, dialog, "Обновить базы сейчас", geoSettingsSummary(), null, this::refreshGeoNow);
         }
         String aboutSub = BuildConfig.IS_PERSONAL
-                ? "Ядро Xray " + Updater.myXray() + "\nSplit-DNS · Яндекс DoH 443 ↔ 1.1.1.1\nШрифт Inter (SIL OFL)\nQR: ZXing (Apache 2.0)"
-                : "Ядро Xray " + Updater.myXray() + "\nОбновления: GitHub Releases (SHA-256)\nЛицензия: GPLv3\nSplit-DNS · Яндекс DoH 443 ↔ 1.1.1.1\nШрифт Inter (SIL OFL)\nQR: ZXing (Apache 2.0)";
+                ? "Ядро Xray " + Updater.myXray() + "\nSplit-DNS · Яндекс DoH 443 ↔ 1.1.1.1\nШрифт Manrope (SIL OFL) · Векторные флаги стран\nQR: ZXing (Apache 2.0)"
+                : "Ядро Xray " + Updater.myXray() + "\nОбновления: GitHub Releases (SHA-256)\nЛицензия: GPLv3\nSplit-DNS · Яндекс DoH 443 ↔ 1.1.1.1\nШрифт Manrope (SIL OFL) · Векторные флаги стран\nQR: ZXing (Apache 2.0)";
         settingsAction(updates, dialog, "О приложении", null, myVersion(), () ->
                 new AlertDialog.Builder(this).setTitle("DanyaVPN " + myVersion())
                         .setMessage(aboutSub)
@@ -2513,8 +2904,17 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Уже без ограничений", Toast.LENGTH_SHORT).show();
             return;
         }
-        try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
-        catch (Exception e) { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+        new AlertDialog.Builder(this)
+                .setTitle("Работа в фоне")
+                .setMessage("Разрешите DanyaVPN работу без ограничений батареи, чтобы система не обрывала VPN при выключенном экране.\n\nНа vivo / OriginOS дополнительно откройте «О приложении» → «Батарея» → выберите «Без ограничений» / «Высокое энергопотребление в фоне».")
+                .setPositiveButton("Настроить", (d, w) -> {
+                    try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
+                    catch (Exception e) { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                })
+                .setNeutralButton("О приложении", (d, w) ->
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))))
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     // ==================== Рисование ====================
@@ -2523,6 +2923,10 @@ public final class MainActivity extends Activity {
     private static final class Backdrop extends View {
         private final boolean dark;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Matrix shaderMatrix = new Matrix();
+        private RadialGradient g1, g2, g3;
+        private float r1, r2, r3;
+        private int lastW, lastH;
         private float phase;
         private ValueAnimator anim;
 
@@ -2552,8 +2956,28 @@ public final class MainActivity extends Activity {
         @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); setRunning(true); }
         @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); if (anim != null) anim.cancel(); }
 
+        private void ensureShaders(int w, int h) {
+            if (w <= 0 || h <= 0 || (w == lastW && h == lastH && g1 != null)) return;
+            lastW = w; lastH = h;
+            r1 = w * 0.78f;
+            r2 = w * 0.74f;
+            r3 = w * 0.68f;
+            int c1 = dark ? 0x62116C50 : 0x7A7FE0BD;
+            int c2 = dark ? 0x571B3F8F : 0x759CC0FF;
+            int c3 = dark ? 0x4A522A84 : 0x66CEB2FC;
+            g1 = new RadialGradient(0f, 0f, r1, c1, c1 & 0x00FFFFFF, Shader.TileMode.CLAMP);
+            g2 = new RadialGradient(0f, 0f, r2, c2, c2 & 0x00FFFFFF, Shader.TileMode.CLAMP);
+            g3 = new RadialGradient(0f, 0f, r3, c3, c3 & 0x00FFFFFF, Shader.TileMode.CLAMP);
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            ensureShaders(w, h);
+        }
+
         @Override protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
+            ensureShaders(w, h);
             c.drawColor(dark ? 0xFF0A0D13 : 0xFFEEF1F6);
             float dx1 = (float) Math.sin(phase) * w * 0.08f;
             float dy1 = (float) Math.cos(phase) * h * 0.035f;
@@ -2562,13 +2986,16 @@ public final class MainActivity extends Activity {
             float dx3 = (float) Math.sin(phase * 0.7f + 1.2f) * w * 0.06f;
             float dy3 = (float) Math.cos(phase * 0.7f + 1.2f) * h * 0.03f;
             // Оригинальная триада: хвойно-мятный + полуночный синий + глубокий фиолет
-            blob(c, w * 0.08f + dx1, h * 0.18f + dy1, w * 0.78f, dark ? 0x62116C50 : 0x7A7FE0BD);
-            blob(c, w * 0.98f + dx2, h * 0.56f + dy2, w * 0.74f, dark ? 0x571B3F8F : 0x759CC0FF);
-            blob(c, w * 0.34f + dx3, h * 0.96f + dy3, w * 0.68f, dark ? 0x4A522A84 : 0x66CEB2FC);
+            blob(c, g1, w * 0.08f + dx1, h * 0.18f + dy1, r1);
+            blob(c, g2, w * 0.98f + dx2, h * 0.56f + dy2, r2);
+            blob(c, g3, w * 0.34f + dx3, h * 0.96f + dy3, r3);
         }
 
-        private void blob(Canvas c, float x, float y, float r, int color) {
-            p.setShader(new RadialGradient(x, y, r, color, color & 0x00FFFFFF, Shader.TileMode.CLAMP));
+        private void blob(Canvas c, RadialGradient g, float x, float y, float r) {
+            if (g == null) return;
+            shaderMatrix.setTranslate(x, y);
+            g.setLocalMatrix(shaderMatrix);
+            p.setShader(g);
             c.drawCircle(x, y, r, p);
         }
     }
@@ -2709,6 +3136,10 @@ public final class MainActivity extends Activity {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), glow = new Paint(Paint.ANTI_ALIAS_FLAG),
                 icon = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG),
                 wave = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF orbitRect = new RectF(), iconRect = new RectF();
+        private RadialGradient glowShader, fillOnShader, fillWaitShader, fillOffShader;
+        private int cachedW, cachedH;
+        private boolean cachedDark;
         private ValueAnimator pulseAnim;
         private float tAnim;
         private boolean visible = true;
@@ -2752,10 +3183,38 @@ public final class MainActivity extends Activity {
 
         @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); if (pulseAnim != null) pulseAnim.cancel(); }
 
+        private void ensureCache(int w, int h) {
+            if (w <= 0 || h <= 0 || (w == cachedW && h == cachedH && cachedDark == dark && glowShader != null)) return;
+            cachedW = w; cachedH = h; cachedDark = dark;
+            float cx = w / 2f, cy = h / 2f, R = Math.min(cx, cy), r = R * 0.72f;
+            float or = r + dp(6), ir = r * 0.34f;
+            orbitRect.set(cx - or, cy - or, cx + or, cy + or);
+            iconRect.set(cx - ir, cy - ir, cx + ir, cy + ir);
+            glowShader = new RadialGradient(cx, cy, R * 0.96f,
+                    dark ? 0x444EB38E : 0x38268462, 0x004EB38E, Shader.TileMode.CLAMP);
+            int hiOn = dark ? 0xFF7DF2CC : 0xFF4CD9A7;
+            int midOn = dark ? 0xFF2FD59A : 0xFF15A674;
+            int loOn = dark ? 0xFF159B6D : 0xFF0D7F57;
+            fillOnShader = new RadialGradient(cx - r * 0.32f, cy - r * 0.36f, r * 1.48f,
+                    new int[]{hiOn, midOn, loOn}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP);
+            fillWaitShader = new RadialGradient(cx - r * 0.3f, cy - r * 0.35f, r * 1.4f,
+                    dark ? 0x3DFFFFFF : 0xF2FFFFFF, dark ? 0x17243042 : 0xCCDCE2EC, Shader.TileMode.CLAMP);
+            fillOffShader = new RadialGradient(cx - r * 0.3f, cy - r * 0.35f, r * 1.4f,
+                    dark ? 0x26FFFFFF : 0xF4FFFFFF, dark ? 0x101E2636 : 0xCCE2E7F0, Shader.TileMode.CLAMP);
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            ensureCache(w, h);
+        }
+
         @Override protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            ensureCache(w, h);
             DanyaVpnService.State st = DanyaVpnService.state;
             boolean on = st == DanyaVpnService.State.ON, wait = st == DanyaVpnService.State.CONNECTING;
-            float cx = getWidth() / 2f, cy = getHeight() / 2f, R = Math.min(cx, cy), r = R * 0.72f;
+            float cx = w / 2f, cy = h / 2f, R = Math.min(cx, cy), r = R * 0.72f;
             if (on) {
                 // Две спокойные расходящиеся стеклянные волны
                 for (int i = 0; i < 2; i++) {
@@ -2766,35 +3225,19 @@ public final class MainActivity extends Activity {
                     wave.setStrokeWidth(dp(1.3f));
                     c.drawCircle(cx, cy, wr, wave);
                 }
-                glow.setShader(new RadialGradient(cx, cy, R * 0.96f,
-                        dark ? 0x444EB38E : 0x38268462, 0x004EB38E, Shader.TileMode.CLAMP));
+                glow.setShader(glowShader);
                 c.drawCircle(cx, cy, R * 0.96f, glow);
             } else if (wait) {
                 ring.setStrokeWidth(dp(2.2f));
                 ring.setColor(cOk);
-                float or = r + dp(6);
-                c.drawArc(new RectF(cx - or, cy - or, cx + or, cy + or), tAnim * 360f - 90f, 115f, false, ring);
+                c.drawArc(orbitRect, tAnim * 360f - 90f, 115f, false, ring);
             }
             // Тонкая утопленная стеклянная оправа вокруг кнопки
             ring.setStrokeWidth(dp(1f));
             ring.setColor(dark ? 0x22FFFFFF : 0x1A141923);
             c.drawCircle(cx, cy, r + dp(6.5f), ring);
 
-            if (on) {
-                int hi = dark ? 0xFF7DF2CC : 0xFF4CD9A7;
-                int mid = dark ? 0xFF2FD59A : 0xFF15A674;
-                int lo = dark ? 0xFF159B6D : 0xFF0D7F57;
-                fill.setShader(new RadialGradient(cx - r * 0.32f, cy - r * 0.36f, r * 1.48f,
-                        new int[]{hi, mid, lo}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
-            } else if (wait) {
-                int hi = dark ? 0x3DFFFFFF : 0xF2FFFFFF;
-                int lo = dark ? 0x17243042 : 0xCCDCE2EC;
-                fill.setShader(new RadialGradient(cx - r * 0.3f, cy - r * 0.35f, r * 1.4f, hi, lo, Shader.TileMode.CLAMP));
-            } else {
-                int hi = dark ? 0x26FFFFFF : 0xF4FFFFFF;
-                int lo = dark ? 0x101E2636 : 0xCCE2E7F0;
-                fill.setShader(new RadialGradient(cx - r * 0.3f, cy - r * 0.35f, r * 1.4f, hi, lo, Shader.TileMode.CLAMP));
-            }
+            fill.setShader(on ? fillOnShader : wait ? fillWaitShader : fillOffShader);
             fill.setAlpha(isPressed() ? 220 : 255);
             c.drawCircle(cx, cy, r, fill);
 
@@ -2806,7 +3249,7 @@ public final class MainActivity extends Activity {
             icon.setColor(on ? (dark ? 0xFF041912 : Color.WHITE) : wait ? cText : cMuted);
             icon.setStrokeWidth(r * 0.095f);
             float ir = r * 0.34f;
-            c.drawArc(new RectF(cx - ir, cy - ir, cx + ir, cy + ir), -60, 300, false, icon);
+            c.drawArc(iconRect, -60, 300, false, icon);
             c.drawLine(cx, cy - ir * 1.25f, cx, cy - ir * 0.15f, icon);
         }
 

@@ -60,8 +60,8 @@ public sealed class FlagBadge : Control
     }
 
     static IBrush B(string hex) => new SolidColorBrush(Color.Parse(hex));
-    static readonly IBrush BorderPenBrush = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255));
-    static readonly Pen BorderPen = new(BorderPenBrush, 0.6);
+    static readonly Pen DarkBorderPen = new(new SolidColorBrush(Color.FromArgb(56, 255, 255, 255)), 0.6);
+    static readonly Pen LightBorderPen = new(new SolidColorBrush(Color.FromArgb(46, 15, 23, 42)), 0.6);
 
     static void H3(DrawingContext ctx, double w, double h, string c1, string c2, string c3)
     {
@@ -167,7 +167,8 @@ public sealed class FlagBadge : Control
                 ctx.DrawText(ft, new Point((w - ft.Width) / 2, (h - ft.Height) / 2 - 0.5));
             }
         }
-        ctx.DrawRectangle(null, BorderPen, new RoundedRect(new Rect(0.3, 0.3, w - 0.6, h - 0.6), rad));
+        var borderPen = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Light ? LightBorderPen : DarkBorderPen;
+        ctx.DrawRectangle(null, borderPen, new RoundedRect(new Rect(0.3, 0.3, w - 0.6, h - 0.6), rad));
     }
 
     static bool DrawFlag(DrawingContext ctx, string code, double w, double h)

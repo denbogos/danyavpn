@@ -16,7 +16,7 @@ static class Program
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion?.Split('+')[0]
         ?? typeof(Program).Assembly.GetName().Version?.ToString(3)
-        ?? "2.4.2";
+        ?? "2.5.0";
 
     [STAThread]
     static int Main(string[] args)
@@ -108,7 +108,7 @@ static class Program
         {
             var links = s.AllServers().Select(x => x.Link).ToList();
             var r = Probe.PingAll(links).GetAwaiter().GetResult();
-            foreach (var kv in r) s.Pings[kv.Key] = kv.Value;
+            foreach (var kv in r) s.SetPing(kv.Key, kv.Value);
             s.Save();
             Console.WriteLine($"отвечают {r.Values.Count(v => v > 0)} из {links.Count}; лучший {r.Values.Where(v => v > 0).DefaultIfEmpty(-1).Min()} мс");
             return 0;
@@ -150,7 +150,6 @@ static class Program
 
         return AppBuilder.Configure<App>()
             .UsePlatformDetect()
-            .WithInterFont()
             .LogToTrace()
             .StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
     }

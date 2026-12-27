@@ -1,4 +1,4 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 <#
 .SYNOPSIS
   Собирает DanyaVPN.apk без Gradle: aapt2 → javac → d8 → zipalign → apksigner.
@@ -10,7 +10,7 @@
   Ключ подписи: <Data>\android-signing (создаётся при первой сборке; НЕ терять —
   иначе обновление поверх не встанет). Секретов в проекте нет.
 .EXAMPLE
-  pwsh -File build.ps1 -Out "$env:USERPROFILE\DanyaVPN\dist\DanyaVPN-android.apk"
+  pwsh -File build.ps1 -Out "$env:USERPROFILE\Desktop\Claude\DanyaVPN\Приложения\DanyaVPN-android.apk"
 #>
 param(
     [string]$Data = $(if (Test-Path "$env:USERPROFILE\DanyaVPN\android\libv2ray.aar") { "$env:USERPROFILE\DanyaVPN" } else { "$env:LOCALAPPDATA\DanyaVPN" }),
@@ -31,7 +31,7 @@ $androidJar = Join-Path $Sdk 'platforms\android-35\android.jar'
 $b = Join-Path $PSScriptRoot 'build'
 . "$PSScriptRoot/../../Geo-Assets.ps1"
 $core = Get-DanyaGeoDir "$Data\core"
-foreach ($f in $Aar, $Zxing, "$PSScriptRoot\fonts\Inter.ttf", $androidJar, "$bt\aapt2.exe", "$core\geoip.dat", "$core\geosite.dat") { if (-not (Test-Path $f)) { throw "Нет файла: $f" } }
+foreach ($f in $Aar, $Zxing, "$PSScriptRoot\fonts\Manrope.ttf", $androidJar, "$bt\aapt2.exe", "$core\geoip.dat", "$core\geosite.dat") { if (-not (Test-Path $f)) { throw "Нет файла: $f" } }
 
 $profileDir = Join-Path $PSScriptRoot '..\..\generated'
 $profileFiles = foreach ($mode in 'A-full', 'B-ai', 'C-noru') {
@@ -61,7 +61,7 @@ Expand-Archive $Aar "$b\aar" -Force
 Copy-Item -LiteralPath $profileFiles -Destination "$b\assets\"
 Copy-Item -LiteralPath $overlayFile -Destination "$b\assets\routing-overlay.json"
 Copy-Item "$core\geoip.dat", "$core\geosite.dat" "$b\assets\"
-Copy-Item "$PSScriptRoot\fonts\Inter.ttf" "$b\assets\inter.ttf"       # шрифт (OFL, fonts\Inter-OFL.txt)
+Copy-Item "$PSScriptRoot\fonts\Manrope.ttf" "$b\assets\manrope.ttf"   # шрифт (OFL, fonts\OFL.txt)
 
 Write-Host '2/6 aapt2'
 & "$bt\aapt2.exe" compile --dir "$PSScriptRoot\res" -o "$b\res.zip"; if ($LASTEXITCODE) { throw 'aapt2 compile' }

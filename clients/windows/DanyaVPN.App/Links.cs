@@ -314,6 +314,7 @@ public sealed class Link
             case "xhttp" or "splithttp":
             {
                 s["network"] = "xhttp";
+                s["sockopt"] = new JsonObject { ["tcpNoDelay"] = true };
                 // xmux не трогаем (умолчания ядра) — см. историю 1.4.3/1.4.4 на телефоне
                 var x = new JsonObject { ["path"] = path.Length > 0 ? path : "/", ["mode"] = Q("mode", "auto") };
                 if (host.Length > 0) x["host"] = host;

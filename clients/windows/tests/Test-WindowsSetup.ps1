@@ -1,4 +1,4 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 <#
 .SYNOPSIS
   Изолированные автотесты автономного установщика DanyaVPN-Setup и Portable-архива.
@@ -26,7 +26,7 @@ if (-not $Version) {
 $setupExe = Join-Path $DistDir "DanyaVPN-Setup-$Version$flavorSuffix.exe"
 $portableZip = Join-Path $DistDir "DanyaVPN-Portable-$Version$flavorSuffix-win-x64.zip"
 $privateNeedles = [System.Collections.Generic.List[string]]::new()
-$privateNeedles.Add('127.0.0.1:8088')
+foreach ($ip in '82.47.160.127', '185.45.192.80', '37.202.220.101', '127.0.0.1:8088', '127.0.0.1:8090') { $privateNeedles.Add($ip) }
 $localCfg = Join-Path $clientsDir 'personal.local.json'
 if ($isPublic -and (Test-Path -LiteralPath $localCfg -PathType Leaf)) {
     $cfgObj = Get-Content -LiteralPath $localCfg -Raw -Encoding utf8 | ConvertFrom-Json
@@ -110,7 +110,7 @@ try {
         $z = [System.IO.Compression.ZipFile]::OpenRead($extractedZip)
         try {
             $forbidden = @('settings.json','config.json','xray.log','runtime-diag-snapshot.json')
-            $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088'
+            $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088|127\.0\.0\.1:8090'
             $hasLicense = $false
             foreach ($e in $z.Entries) {
                 $norm = $e.FullName -replace '\\','/'
@@ -300,7 +300,7 @@ try {
             $badPortable = $names | Where-Object { $_ -like 'DanyaVPN/wwwroot/*' -or $_ -like '*WebView*' }
             if ($badPortable) { throw "Найдены остатки WebView2 в Portable: $($badPortable -join ', ')" }
             if ($isPublic -and ($names -notcontains 'DanyaVPN/LICENSE')) { throw 'Нет DanyaVPN/LICENSE в Portable' }
-            $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088'
+            $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088|127\.0\.0\.1:8090'
             foreach ($e in $z.Entries) {
                 $norm = $e.FullName -replace '\\','/'
                 if ($e.Name -match '\.(json|txt|html|js|css)$') {

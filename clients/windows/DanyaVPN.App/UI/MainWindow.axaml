@@ -23,7 +23,7 @@
     <Grid RowDefinitions="50,*">
       <!-- Шапка окна (50px) -->
       <Border Grid.Row="0" x:Name="TopBar"
-              BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1"
+              BorderThickness="0"
               Background="Transparent">
         <Grid ColumnDefinitions="*,Auto">
           <!-- Логотип + название (вся левая часть тянет окно) -->
@@ -73,14 +73,14 @@
                       VerticalScrollBarVisibility="Auto" Padding="8,6,8,14">
           <StackPanel Spacing="12">
             <!-- Карточка подключения -->
-            <Border x:Name="ConnCard" CornerRadius="20"
+            <Border x:Name="ConnCard" CornerRadius="22"
                     Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
                     BoxShadow="{DynamicResource CardShadow}">
               <Panel>
-                <Border CornerRadius="19" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
+                <Border CornerRadius="21" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
                 <Border Height="1" VerticalAlignment="Top" Margin="20,0,20,0"
-                        Background="{DynamicResource RimTopBrush}" Opacity="0.55" IsHitTestVisible="False" />
+                        Background="{DynamicResource RimTopBrush}" Opacity="0.85" IsHitTestVisible="False" />
                 <StackPanel x:Name="ConnContent" Margin="16,15,16,14" Spacing="0">
                   <!-- Кнопка питания с дыханием ореола и спиннером -->
                   <Grid x:Name="PwWrap" Width="108" Height="108" HorizontalAlignment="Center" Margin="0,2,0,8" ClipToBounds="False">
@@ -127,7 +127,7 @@
 
                   <Border x:Name="DnsPill" IsVisible="False" CornerRadius="999"
                           Background="{DynamicResource PillBgBrush}"
-                          BorderBrush="{DynamicResource PillBorderBrush}" BorderThickness="1"
+                          BorderThickness="0"
                           Padding="10,3" Margin="0,8,0,0" HorizontalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                       <Ellipse Width="6" Height="6" Fill="{DynamicResource AccBrush}" VerticalAlignment="Center" />
@@ -172,14 +172,14 @@
             </Border>
 
             <!-- Карточка маршрутизации -->
-            <Border CornerRadius="20"
+            <Border CornerRadius="22"
                     Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
                     BoxShadow="{DynamicResource CardShadow}">
               <Panel>
-                <Border CornerRadius="19" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
+                <Border CornerRadius="21" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
                 <Border Height="1" VerticalAlignment="Top" Margin="20,0,20,0"
-                        Background="{DynamicResource RimTopBrush}" Opacity="0.55" IsHitTestVisible="False" />
+                        Background="{DynamicResource RimTopBrush}" Opacity="0.85" IsHitTestVisible="False" />
                 <StackPanel Margin="15,12,15,11" Spacing="0">
                   <Grid ColumnDefinitions="*,8,Auto" Margin="2,0,0,8">
                     <TextBlock Grid.Column="0" Text="Что идёт через VPN"
@@ -187,7 +187,7 @@
                                Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                     <Border Grid.Column="2" CornerRadius="999" Padding="9,3" MaxWidth="168"
                             Background="{DynamicResource HoverBrush}"
-                            BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
+                            BorderThickness="0"
                             VerticalAlignment="Center">
                       <TextBlock x:Name="DnsTagText" Text="Split-DNS · 77.88.8.8 ↔ 1.1.1.1"
                                  FontSize="10.5" FontWeight="Medium" TextWrapping="Wrap"
@@ -196,13 +196,14 @@
                   </Grid>
 
                   <!-- Сегментированный переключатель режимов -->
-                  <Border CornerRadius="13" Padding="3"
+                  <Border CornerRadius="14" Padding="3"
                           Background="{DynamicResource SegBgBrush}"
-                          BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1">
+                          BorderThickness="0">
                     <Grid x:Name="ModesGrid" ColumnDefinitions="*,*,*">
-                      <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="10"
-                              Background="{DynamicResource AccBgBrush}"
-                              BorderBrush="{DynamicResource AccBorderBrush}" BorderThickness="1"
+                      <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="11"
+                              Background="{DynamicResource SegActiveBgBrush}"
+                              BoxShadow="{DynamicResource SegActiveShadow}"
+                              BorderThickness="0"
                               IsHitTestVisible="False" RenderTransform="translateX(0px)">
                         <Border.Transitions>
                           <Transitions>
@@ -251,14 +252,15 @@
             <!-- Поле поиска -->
             <Border Grid.Column="2" x:Name="SearchBorder" Height="38" CornerRadius="19"
                     Background="{DynamicResource TileBrush}"
-                    BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                    BorderThickness="0"
                     Padding="12,0">
               <Grid ColumnDefinitions="Auto,8,*,Auto">
                 <ContentControl Grid.Column="0" x:Name="SearchIconHost" Width="17" Height="17" VerticalAlignment="Center" />
                 <TextBox Grid.Column="2" x:Name="SearchBox" Classes="cleanBox" Watermark="Поиск"
                          TextChanged="OnSearchChanged" />
-                <Border Grid.Column="3" x:Name="SearchHint" CornerRadius="8" Padding="6,1"
-                        BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
+                <Border Grid.Column="3" x:Name="SearchHint" CornerRadius="8" Padding="6,2"
+                        Background="{DynamicResource HoverBrush}"
+                        BorderThickness="0"
                         VerticalAlignment="Center" Margin="6,0,0,0">
                   <TextBlock Text="Ctrl F" FontSize="11" FontWeight="SemiBold"
                              Foreground="{DynamicResource DimBrush}" />
@@ -316,7 +318,7 @@
           <Grid ColumnDefinitions="Auto,14,*">
             <Border Grid.Column="0" Width="44" Height="44" CornerRadius="13"
                     Background="{DynamicResource AccBgBrush}"
-                    BorderBrush="{DynamicResource AccBorderBrush}" BorderThickness="1">
+                    BorderThickness="0">
               <ContentControl x:Name="OptClipIcon" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="3">
@@ -330,7 +332,7 @@
           <Grid ColumnDefinitions="Auto,14,*">
             <Border Grid.Column="0" Width="44" Height="44" CornerRadius="13"
                     Background="{DynamicResource AccBgBrush}"
-                    BorderBrush="{DynamicResource AccBorderBrush}" BorderThickness="1">
+                    BorderThickness="0">
               <ContentControl x:Name="OptLinkIcon" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="3">
@@ -345,7 +347,7 @@
           <Grid ColumnDefinitions="Auto,14,*">
             <Border Grid.Column="0" Width="44" Height="44" CornerRadius="13"
                     Background="{DynamicResource AccBgBrush}"
-                    BorderBrush="{DynamicResource AccBorderBrush}" BorderThickness="1">
+                    BorderThickness="0">
               <ContentControl x:Name="OptFileIcon" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="3">
@@ -520,14 +522,15 @@
                     <TextBlock Text="Тема" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
                     <TextBlock Text="Внешний вид окна" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
                   </StackPanel>
-                  <Border Grid.Column="2" CornerRadius="13" Padding="3" Width="280"
+                  <Border Grid.Column="2" CornerRadius="14" Padding="3" Width="280"
                           Background="{DynamicResource SegBgBrush}"
-                          BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
+                          BorderThickness="0"
                           VerticalAlignment="Center">
                     <Grid x:Name="ThemeGrid" ColumnDefinitions="*,*,*">
-                      <Border x:Name="ThemeThumb" Grid.Column="0" CornerRadius="10"
-                              Background="{DynamicResource AccBgBrush}"
-                              BorderBrush="{DynamicResource AccBorderBrush}" BorderThickness="1"
+                      <Border x:Name="ThemeThumb" Grid.Column="0" CornerRadius="11"
+                              Background="{DynamicResource SegActiveBgBrush}"
+                              BoxShadow="{DynamicResource SegActiveShadow}"
+                              BorderThickness="0"
                               IsHitTestVisible="False" RenderTransform="translateX(0px)">
                         <Border.Transitions>
                           <Transitions>
@@ -569,22 +572,22 @@
           <Button Grid.Column="1" x:Name="DlgStatsClose" Classes="dvBtn icon" ToolTip.Tip="Закрыть (Esc)" Click="OnCloseAll" />
         </Grid>
         <Grid ColumnDefinitions="*,10,*,10,*">
-          <Border Grid.Column="0" CornerRadius="13" Padding="13" Background="{DynamicResource HoverBrush}"
-                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
+          <Border Grid.Column="0" CornerRadius="14" Padding="13" Background="{DynamicResource HoverBrush}"
+                  BorderThickness="0">
             <StackPanel Spacing="4">
               <TextBlock Text="Получено за сеанс" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
               <TextBlock x:Name="StatRx" Text="—" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
             </StackPanel>
           </Border>
-          <Border Grid.Column="2" CornerRadius="13" Padding="13" Background="{DynamicResource HoverBrush}"
-                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
+          <Border Grid.Column="2" CornerRadius="14" Padding="13" Background="{DynamicResource HoverBrush}"
+                  BorderThickness="0">
             <StackPanel Spacing="4">
               <TextBlock Text="Отправлено" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
               <TextBlock x:Name="StatTx" Text="—" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
             </StackPanel>
           </Border>
-          <Border Grid.Column="4" CornerRadius="13" Padding="13" Background="{DynamicResource HoverBrush}"
-                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
+          <Border Grid.Column="4" CornerRadius="14" Padding="13" Background="{DynamicResource HoverBrush}"
+                  BorderThickness="0">
             <StackPanel Spacing="4">
               <TextBlock Text="В сети" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource MutedBrush}" />
               <TextBlock x:Name="StatUp" Text="—" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
@@ -651,7 +654,7 @@
         </StackPanel>
         <StackPanel Margin="14,4" Spacing="3">
           <TextBlock Text="Шрифты" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
-          <TextBlock Text="Inter (SIL OFL) · Векторные флаги стран" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+          <TextBlock Text="Manrope (SIL OFL) · Векторные флаги стран" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
         </StackPanel>
         <StackPanel Margin="14,4" Spacing="3">
           <TextBlock Text="DNS" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />

@@ -51,9 +51,8 @@ public static class ThemeResources
                 EndPoint = new RelativePoint(0.85, 1.0, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Alpha("#1F2836", 0.86), 0.0),
-                    new(Alpha("#161D28", 0.86), 0.55),
-                    new(Alpha("#121822", 0.90), 1.0),
+                    new(Alpha("#1C2430", 0.84), 0.0),
+                    new(Alpha("#121821", 0.88), 1.0),
                 }
             };
             res["PanelSheenBrush"] = new LinearGradientBrush
@@ -62,21 +61,21 @@ public static class ThemeResources
                 EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Alpha("#FFFFFF", 0.032), 0.0),
-                    new(Alpha("#FFFFFF", 0.008), 0.48),
+                    new(Alpha("#FFFFFF", 0.028), 0.0),
+                    new(Alpha("#FFFFFF", 0.006), 0.48),
                     new(Alpha("#FFFFFF", 0.0), 0.85),
                 }
             };
             res["Panel2Brush"] = Solid(Alpha("#1C2431", 0.88));
-            res["LineBrush"] = Solid(Alpha("#FFFFFF", 0.095));
-            res["LineSoftBrush"] = Solid(Alpha("#FFFFFF", 0.075));
-            res["Line2Brush"] = Solid(Alpha("#FFFFFF", 0.15));
-            res["RimTopBrush"] = Solid(Alpha("#FFFFFF", 0.14));
+            res["LineBrush"] = Solid(Alpha("#FFFFFF", 0.065));
+            res["LineSoftBrush"] = Solid(Alpha("#FFFFFF", 0.055));
+            res["Line2Brush"] = Solid(Alpha("#FFFFFF", 0.048));
+            res["RimTopBrush"] = Solid(Alpha("#FFFFFF", 0.11));
             res["HoverBrush"] = Solid(Alpha("#FFFFFF", 0.06));
             res["TextBrush"] = Solid(Hex("#EDF2F7"));
             res["TextSoftBrush"] = Solid(Alpha("#EDF2F7", 0.88));
             res["MutedBrush"] = Solid(Hex("#A2AEBD"));
-            res["DimBrush"] = Solid(Hex("#6F7C8C"));
+            res["DimBrush"] = Solid(Hex("#8A97A8"));
             res["AccBrush"] = Solid(Hex("#3DE4AF"));
             res["AccTextBrush"] = Solid(Hex("#3DE4AF"));
             res["AccBgBrush"] = Solid(Alpha("#3DE4AF", 0.13));
@@ -84,29 +83,30 @@ public static class ThemeResources
             res["AccTintBgBrush"] = new LinearGradientBrush
             {
                 StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 0.35, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Alpha("#3DE4AF", 0.095), 0.0),
-                    new(Alpha("#3DE4AF", 0.050), 0.50),
-                    new(Alpha("#3DE4AF", 0.028), 1.0),
+                    new(Alpha("#3DE4AF", 0.12), 0.0),
+                    new(Alpha("#3DE4AF", 0.055), 1.0),
                 }
             };
-            res["AccTintBorderBrush"] = Solid(Alpha("#3DE4AF", 0.28));
+            res["AccTintBorderBrush"] = Solid(Alpha("#3DE4AF", 0.0));
             res["AccFillBrush"] = Solid(Hex("#1FAE7C"));
             res["WarnBrush"] = Solid(Hex("#F2B33D"));
             res["ErrBrush"] = Solid(Hex("#FF7A7A"));
             res["MenuBgBrush"] = Solid(Alpha("#151A23", 0.96));
             res["DlgBgBrush"] = Solid(Hex("#131922"));
             res["VeilBrush"] = Solid(Alpha("#04080F", 0.72));
-            res["CardShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 8, Blur = 20, Spread = 0, Color = C(70, 0, 0, 0) });
+            res["CardShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 12, Blur = 30, Spread = 0, Color = C(86, 0, 0, 0) });
             res["PwShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 24, Spread = 0, Color = C(95, 0, 0, 0) });
             res["PwOnShadow"] = new BoxShadows(
                 new BoxShadow { OffsetX = 0, OffsetY = 0, Blur = 26, Spread = 0, Color = Alpha("#2FC391", 0.24) },
                 [new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 26, Spread = 0, Color = Alpha("#0F5F44", 0.34) }]);
             res["DlgShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 20, Blur = 48, Spread = 0, Color = C(175, 0, 4, 12) });
             res["VeilLightBrush"] = Solid(Alpha("#000000", 0.01));
-            res["SegBgBrush"] = Solid(Alpha("#000000", 0.22));
+            res["SegBgBrush"] = Solid(Alpha("#060A10", 0.42));
+            res["SegActiveBgBrush"] = Solid(Alpha("#3DE4AF", 0.14));
+            res["SegActiveShadow"] = default(BoxShadows);
             res["SegActiveHighlightBrush"] = Solid(Alpha("#FFFFFF", 0.18));
             res["TileBrush"] = new LinearGradientBrush
             {
@@ -114,8 +114,8 @@ public static class ThemeResources
                 EndPoint = new RelativePoint(0.85, 1.0, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Alpha("#FFFFFF", 0.058), 0.0),
-                    new(Alpha("#FFFFFF", 0.024), 1.0),
+                    new(Alpha("#FFFFFF", 0.048), 0.0),
+                    new(Alpha("#FFFFFF", 0.026), 1.0),
                 }
             };
             res["TileHoverBrush"] = new LinearGradientBrush
@@ -124,8 +124,8 @@ public static class ThemeResources
                 EndPoint = new RelativePoint(0.85, 1.0, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Alpha("#FFFFFF", 0.095), 0.0),
-                    new(Alpha("#FFFFFF", 0.045), 1.0),
+                    new(Alpha("#FFFFFF", 0.085), 0.0),
+                    new(Alpha("#FFFFFF", 0.048), 1.0),
                 }
             };
             res["UpBrush"] = Solid(Hex("#60A5FA"));
@@ -208,9 +208,8 @@ public static class ThemeResources
                 EndPoint = new RelativePoint(0.85, 1.0, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Alpha("#FFFFFF", 0.88), 0.0),
-                    new(Alpha("#FFFFFF", 0.62), 0.60),
-                    new(Alpha("#F4F8FC", 0.80), 1.0),
+                    new(Alpha("#FFFFFF", 0.92), 0.0),
+                    new(Alpha("#F6F9FD", 0.86), 1.0),
                 }
             };
             res["PanelSheenBrush"] = new LinearGradientBrush
@@ -225,15 +224,15 @@ public static class ThemeResources
                 }
             };
             res["Panel2Brush"] = Solid(Alpha("#FFFFFF", 0.94));
-            res["LineBrush"] = Solid(Alpha("#0F172A", 0.08));
-            res["LineSoftBrush"] = Solid(Alpha("#0F172A", 0.065));
-            res["Line2Brush"] = Solid(Alpha("#0F172A", 0.13));
-            res["RimTopBrush"] = Solid(Alpha("#FFFFFF", 0.85));
+            res["LineBrush"] = Solid(Alpha("#0F172A", 0.07));
+            res["LineSoftBrush"] = Solid(Alpha("#0F172A", 0.055));
+            res["Line2Brush"] = Solid(Alpha("#0F172A", 0.045));
+            res["RimTopBrush"] = Solid(Alpha("#FFFFFF", 1.0));
             res["HoverBrush"] = Solid(Alpha("#0F172A", 0.045));
             res["TextBrush"] = Solid(Hex("#141923"));
             res["TextSoftBrush"] = Solid(Alpha("#141923", 0.88));
             res["MutedBrush"] = Solid(Hex("#4E5A6A"));
-            res["DimBrush"] = Solid(Hex("#6B7685"));
+            res["DimBrush"] = Solid(Hex("#556173"));
             res["AccBrush"] = Solid(Hex("#0F9A6A"));
             res["AccTextBrush"] = Solid(Hex("#0B7A53"));
             res["AccBgBrush"] = Solid(Alpha("#0F9A6A", 0.10));
@@ -241,53 +240,36 @@ public static class ThemeResources
             res["AccTintBgBrush"] = new LinearGradientBrush
             {
                 StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 0.35, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
                     new(Alpha("#0F9A6A", 0.115), 0.0),
-                    new(Alpha("#0F9A6A", 0.060), 0.50),
-                    new(Alpha("#0F9A6A", 0.032), 1.0),
+                    new(Alpha("#0F9A6A", 0.045), 1.0),
                 }
             };
-            res["AccTintBorderBrush"] = Solid(Alpha("#0F9A6A", 0.28));
+            res["AccTintBorderBrush"] = Solid(Alpha("#0F9A6A", 0.0));
             res["AccFillBrush"] = Solid(Hex("#12A06F"));
-            res["WarnBrush"] = Solid(Hex("#A8660A"));
+            res["WarnBrush"] = Solid(Hex("#8C5808"));
             res["ErrBrush"] = Solid(Hex("#C53030"));
             res["MenuBgBrush"] = Solid(Alpha("#FFFFFF", 0.97));
             res["DlgBgBrush"] = Solid(Hex("#FFFFFF"));
             res["VeilBrush"] = Solid(Alpha("#0F172A", 0.42));
-            res["CardShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 8, Blur = 22, Spread = 0, Color = C(24, 15, 23, 42) });
+            res["CardShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 26, Spread = 0, Color = C(20, 15, 23, 42) });
             res["PwShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 24, Spread = 0, Color = C(42, 15, 23, 42) });
             res["PwOnShadow"] = new BoxShadows(
                 new BoxShadow { OffsetX = 0, OffsetY = 0, Blur = 20, Spread = 0, Color = Alpha("#0F9A6A", 0.18) },
                 [new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 22, Spread = 0, Color = Alpha("#0F9A6A", 0.24) }]);
             res["DlgShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 20, Blur = 48, Spread = 0, Color = C(54, 15, 23, 42) });
             res["VeilLightBrush"] = Solid(Alpha("#000000", 0.01));
-            res["SegBgBrush"] = Solid(Alpha("#12342A", 0.055));
+            res["SegBgBrush"] = Solid(Alpha("#0F172A", 0.055));
+            res["SegActiveBgBrush"] = Solid(Hex("#FFFFFF"));
+            res["SegActiveShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 2, Blur = 8, Spread = 0, Color = C(22, 15, 23, 42) });
             res["SegActiveHighlightBrush"] = Solid(Alpha("#FFFFFF", 0.65));
-            res["TileBrush"] = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.85, 1.0, RelativeUnit.Relative),
-                GradientStops = new GradientStops
-                {
-                    new(Alpha("#FFFFFF", 0.78), 0.0),
-                    new(Alpha("#F1F5F9", 0.62), 1.0),
-                }
-            };
-            res["TileHoverBrush"] = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.85, 1.0, RelativeUnit.Relative),
-                GradientStops = new GradientStops
-                {
-                    new(Alpha("#FFFFFF", 0.95), 0.0),
-                    new(Alpha("#F1F5F9", 0.84), 1.0),
-                }
-            };
+            res["TileBrush"] = Solid(Alpha("#0F172A", 0.038));
+            res["TileHoverBrush"] = Solid(Alpha("#0F172A", 0.068));
             res["UpBrush"] = Solid(Hex("#2563EB"));
             res["DotGlowAcc"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 0, Blur = 6, Spread = 0, Color = Alpha("#0F9A6A", 0.32) });
-            res["DotGlowWarn"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 0, Blur = 6, Spread = 0, Color = Alpha("#A8660A", 0.28) });
+            res["DotGlowWarn"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 0, Blur = 6, Spread = 0, Color = Alpha("#8C5808", 0.28) });
             res["DotGlowErr"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 0, Blur = 6, Spread = 0, Color = Alpha("#C53030", 0.28) });
             res["Blob1Brush"] = Blob(C(96, 127, 224, 189));
             res["Blob2Brush"] = Blob(C(92, 156, 192, 255));
@@ -351,7 +333,7 @@ public static class ThemeResources
             res["PillBorderBrush"] = Solid(Alpha("#0F9A6A", 0.30));
             res["ToggleOffBrush"] = Solid(Alpha("#0F172A", 0.16));
             res["NoteBgBrush"] = Solid(Alpha("#E8B35A", 0.14));
-            res["NoteBorderBrush"] = Solid(Alpha("#A8660A", 0.32));
+            res["NoteBorderBrush"] = Solid(Alpha("#8C5808", 0.30));
             res["ScrollThumbBrush"] = Solid(Alpha("#0F172A", 0.18));
             res["BadgeBgBrush"] = Solid(Alpha("#0F9A6A", 0.10));
         }

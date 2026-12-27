@@ -25,7 +25,8 @@ $keys = @(
     'windowsOtaChannel',
     'androidOtaBase',
     'managerOtaBase',
-    'managerAdminBase'
+    'managerAdminBase',
+    'remoteServerHost'
 )
 
 $vals = @{}
@@ -61,13 +62,14 @@ namespace DanyaVPN;
 internal static class BuildConfig
 {
     public const string Flavor = "$(ConvertTo-CodeString $Flavor)";
-    public const bool IsPersonal = $isPersonal;
+    public static readonly bool IsPersonal = $isPersonal;
     public const string GithubRepo = "$(ConvertTo-CodeString $GithubRepo)";
     public const string EndpointManifestUrl = "$(ConvertTo-CodeString $vals['endpointManifestUrl'])";
     public const string EndpointPublicKey = "$(ConvertTo-CodeString $vals['endpointPublicKey'])";
     public const string HostkeyRealitySha256 = "$(ConvertTo-CodeString $vals['hostkeyRealitySha256'])";
     public const string WindowsOtaKey = "$(ConvertTo-CodeString $vals['windowsOtaKey'])";
     public const string WindowsOtaChannel = "$(ConvertTo-CodeString $vals['windowsOtaChannel'])";
+    public const string RemoteServerHost = "$(ConvertTo-CodeString $vals['remoteServerHost'])";
 }
 "@
 } else {

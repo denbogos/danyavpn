@@ -6,5 +6,6 @@
   "windowsOtaChannel": "",
   "androidOtaBase": "",
   "managerOtaBase": "",
-  "managerAdminBase": ""
+  "managerAdminBase": "",
+  "remoteServerHost": ""
 }

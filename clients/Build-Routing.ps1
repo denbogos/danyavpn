@@ -35,6 +35,35 @@ $proxySites += 'geosite:telegram', 'geosite:meta', 'geosite:twitter', 'geosite:d
 # Приложение 4PDA ходит на app.4pda.to:993 своим протоколом (без имени сайта), а сервер в РФ (Selectel):
 # без этого правила его отправляет напрямую geoip:ru, и темы WhatsApp/Instagram отдают ошибку 451.
 $proxyIp = @('geoip:telegram', '31.131.253.250/32')
+
+function Merge-UniqueInsensitive([string[]]$base, $extra) {
+    $list = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $base) {
+        if ($item) {
+            $s = ([string]$item).Trim()
+            if ($s -and $seen.Add($s)) { $list.Add($s) }
+        }
+    }
+    if ($extra) {
+        foreach ($item in $extra) {
+            if ($item) {
+                $s = ([string]$item).Trim()
+                if ($s -and $seen.Add($s)) { $list.Add($s) }
+            }
+        }
+    }
+    return $list.ToArray()
+}
+
+$overlayPath = Join-Path $root 'common\routing-overlay.json'
+$overlay = if (Test-Path -LiteralPath $overlayPath) {
+    Get-Content -LiteralPath $overlayPath -Raw -Encoding utf8 | ConvertFrom-Json
+} else { $null }
+if ($overlay) {
+    $proxySites = Merge-UniqueInsensitive $proxySites $overlay.proxySites
+    $proxyIp = Merge-UniqueInsensitive $proxyIp $overlay.proxyIp
+}
 $now = [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 
 # Геофайлы: geoip:private/ru/telegram, geosite:category-ru и категории сервисов выше
@@ -81,6 +110,11 @@ $ruExtraSites = if (Test-Path -LiteralPath $ruDirectPath) {
         ForEach-Object { "domain:$_" })
 } else { @() }
 $ruDirectSites = @('geosite:category-ru', 'domain:ru', 'domain:su', 'domain:xn--p1ai') + $ruExtraSites | Select-Object -Unique
+$ruDirectIp = @('geoip:ru')
+if ($overlay) {
+    $ruDirectSites = Merge-UniqueInsensitive $ruDirectSites $overlay.directSites
+    $ruDirectIp = Merge-UniqueInsensitive $ruDirectIp $overlay.directIp
+}
 
 $profiles = @{
     'happ-mode-A-full' = New-HappProfile 'Всё через VPN' $true @()
@@ -89,7 +123,7 @@ $profiles = @{
     # ИИ, трекеры и сервисы выше — через VPN (RouteOrder: proxy проверяется раньше direct).
     # Торренты: qBittorrent привязан к Ethernet, а сервер режет bittorrent.
     'happ-mode-C-noru' = New-HappProfile 'Всё кроме РФ' $true $proxySites `
-        $ruDirectSites @('geoip:ru') $proxyIp
+        $ruDirectSites $ruDirectIp $proxyIp
 }
 foreach ($k in $profiles.Keys) {
     $json = $profiles[$k] | ConvertTo-Json -Depth 5

@@ -10,7 +10,7 @@
   "DomesticDNSIP": "8.8.8.8",
   "Geoipurl": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
   "Geositeurl": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
-  "LastUpdated": "1798214660",
+  "LastUpdated": "1798357709",
   "DnsHosts": {},
   "DirectSites": [],
   "DirectIp": [

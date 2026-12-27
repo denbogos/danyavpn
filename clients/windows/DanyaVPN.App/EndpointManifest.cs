@@ -196,8 +196,7 @@ public static partial class EndpointManifest
             var newLink = RewriteHost(oldLink, endpoint.Host, endpoint.Port);
             s.Link = newLink;
             if (settings.Selected == oldLink) settings.Selected = newLink;
-            settings.Pings.Remove(oldLink);
-            settings.PingAt.Remove(oldLink);
+            settings.RemovePing(oldLink);
             changed = true;
         }
 

@@ -77,6 +77,8 @@ public partial class MainWindow : Window
 
     public static string? ShotPath { get; set; }
 
+    static readonly FontFeatureCollection TnumFeatures = [FontFeature.Parse("tnum")];
+
     static readonly Dictionary<string, string> RouteDesc = new()
     {
         ["ai"] = "ИИ-сервисы и заблокированное — через VPN. Остальное — напрямую.",
@@ -122,6 +124,12 @@ public partial class MainWindow : Window
         _app = app;
         InitializeComponent();
         RenderOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
+
+        StatRx.FontFeatures = TnumFeatures;
+        StatTx.FontFeatures = TnumFeatures;
+        StatUp.FontFeatures = TnumFeatures;
+        TrafficText.FontFeatures = TnumFeatures;
+        DnsPillText.FontFeatures = TnumFeatures;
 
         TrySetWindowIcon();
         SetupStaticIcons();
@@ -805,7 +813,7 @@ public partial class MainWindow : Window
         latTop.Children.Add(new TextBlock
         {
             Text = "Задержка",
-            FontSize = 10.5,
+            FontSize = 11,
             FontWeight = FontWeight.Medium,
             Foreground = Res("MutedBrush"),
             VerticalAlignment = VerticalAlignment.Center,
@@ -849,6 +857,7 @@ public partial class MainWindow : Window
             FontSize = 21,
             FontWeight = FontWeight.SemiBold,
             LetterSpacing = -0.5,
+            FontFeatures = TnumFeatures,
             Foreground = Res(s.Check.Ms > 0 ? "TextBrush" : "DimBrush"),
             VerticalAlignment = VerticalAlignment.Bottom,
             LineHeight = 22,
@@ -860,7 +869,7 @@ public partial class MainWindow : Window
             latVal.Children.Add(new TextBlock
             {
                 Text = "мс",
-                FontSize = 10.5,
+                FontSize = 11,
                 FontWeight = FontWeight.Medium,
                 Foreground = Res("MutedBrush"),
                 VerticalAlignment = VerticalAlignment.Bottom,
@@ -871,7 +880,7 @@ public partial class MainWindow : Window
         var latSub = new TextBlock
         {
             Text = checking ? "Проверяю…" : "Проверить",
-            FontSize = 10,
+            FontSize = 10.5,
             FontWeight = FontWeight.Medium,
             Foreground = Res("DimBrush"),
         };
@@ -896,7 +905,7 @@ public partial class MainWindow : Window
         spdTop.Children.Add(new TextBlock
         {
             Text = "Скорость",
-            FontSize = 10.5,
+            FontSize = 11,
             FontWeight = FontWeight.Medium,
             Foreground = Res("MutedBrush"),
             VerticalAlignment = VerticalAlignment.Center,
@@ -904,8 +913,9 @@ public partial class MainWindow : Window
         var spdMeta = new TextBlock
         {
             Text = speeding ? "…" : (hasMeasured && !string.IsNullOrEmpty(s.Check.SpeedAt) ? s.Check.SpeedAt : "›"),
-            FontSize = speeding || hasMeasured ? 10 : 13,
+            FontSize = speeding || hasMeasured ? 10.5 : 13,
             FontWeight = FontWeight.Medium,
+            FontFeatures = TnumFeatures,
             Foreground = Res("DimBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = speeding || hasMeasured ? default : new Thickness(0, -2, 0, 0),
@@ -936,7 +946,7 @@ public partial class MainWindow : Window
             var bot = new TextBlock
             {
                 Text = "До 20 секунд",
-                FontSize = 10,
+                FontSize = 10.5,
                 FontWeight = FontWeight.Medium,
                 Foreground = Res("DimBrush"),
             };
@@ -998,7 +1008,7 @@ public partial class MainWindow : Window
             var hint = new TextBlock
             {
                 Text = "Загрузка и отдача",
-                FontSize = 10,
+                FontSize = 10.5,
                 FontWeight = FontWeight.Medium,
                 Foreground = Res("DimBrush"),
             };
@@ -1037,6 +1047,7 @@ public partial class MainWindow : Window
             FontSize = 16.5,
             FontWeight = FontWeight.SemiBold,
             LetterSpacing = -0.4,
+            FontFeatures = TnumFeatures,
             Foreground = Res(value >= 0 ? "TextBrush" : "DimBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             LineHeight = 18,
@@ -1047,7 +1058,7 @@ public partial class MainWindow : Window
         sp.Children.Add(new TextBlock
         {
             Text = "Мбит/с",
-            FontSize = 10,
+            FontSize = 10.5,
             FontWeight = FontWeight.Medium,
             Foreground = Res("DimBrush"),
             Margin = new Thickness(14, 0, 0, 0),
@@ -1241,7 +1252,7 @@ public partial class MainWindow : Window
             bool open = q.Length > 0 || !g.Collapsed;
             var card = new Border
             {
-                CornerRadius = new CornerRadius(20),
+                CornerRadius = new CornerRadius(22),
                 Background = Res("PanelBrush"),
                 BorderBrush = Res("Line2Brush"),
                 BorderThickness = new Thickness(1),
@@ -1250,7 +1261,7 @@ public partial class MainWindow : Window
             var innerPanel = new Panel();
             innerPanel.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(19),
+                CornerRadius = new CornerRadius(21),
                 Background = Res("PanelSheenBrush"),
                 IsHitTestVisible = false,
             });
@@ -1260,12 +1271,12 @@ public partial class MainWindow : Window
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(20, 0, 20, 0),
                 Background = Res("RimTopBrush"),
-                Opacity = 0.55,
+                Opacity = 0.85,
                 IsHitTestVisible = false,
             });
             var groupStack = new StackPanel { Margin = new Thickness(8), Spacing = 0 };
 
-            // Заголовок группы (Вариант A: «Плитки телеметрии»)
+            // Заголовок группы (Вариант C: «Тихий люкс», без вложенных рамок)
             var gid = g.Id;
             var hdrOuter = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto") };
 
@@ -1276,8 +1287,7 @@ public partial class MainWindow : Window
                 Height = 36,
                 CornerRadius = new CornerRadius(11),
                 Background = Res("TileBrush"),
-                BorderBrush = Res("LineBrush"),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new Panel
                 {
@@ -1323,8 +1333,7 @@ public partial class MainWindow : Window
             {
                 CornerRadius = new CornerRadius(6),
                 Background = Res("TileBrush"),
-                BorderBrush = Res("LineBrush"),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 Padding = new Thickness(6, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
@@ -1332,6 +1341,7 @@ public partial class MainWindow : Window
                     Text = g.All.Count.ToString(),
                     FontSize = 11,
                     FontWeight = FontWeight.Medium,
+                    FontFeatures = TnumFeatures,
                     Foreground = Res("MutedBrush"),
                     LineHeight = 16,
                 }
@@ -1344,6 +1354,7 @@ public partial class MainWindow : Window
                 Text = metaText,
                 FontSize = 12,
                 FontWeight = g.Pinging ? FontWeight.Medium : FontWeight.Normal,
+                FontFeatures = TnumFeatures,
                 Foreground = Res(g.Pinging ? "AccTextBrush" : "MutedBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
@@ -1510,6 +1521,7 @@ public partial class MainWindow : Window
                         Text = numText,
                         FontSize = hasMs ? 16 : 13,
                         FontWeight = hasMs ? FontWeight.SemiBold : FontWeight.Medium,
+                        FontFeatures = TnumFeatures,
                         Foreground = Res(isActive && hasMs ? "TextBrush" : hasMs ? "TextSoftBrush" : "MutedBrush"),
                         VerticalAlignment = VerticalAlignment.Bottom,
                         LineHeight = 18,

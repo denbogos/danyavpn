@@ -646,7 +646,7 @@ public sealed class TrayApp : IDisposable
         {
             var r = await Probe.PingAll(links);
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (var kv in r) { Settings.Pings[kv.Key] = kv.Value; Settings.PingAt[kv.Key] = now; }
+            foreach (var kv in r) Settings.SetPing(kv.Key, kv.Value, now);
             Settings.Save();
             Dispatcher.UIThread.Post(() =>
             {
@@ -754,12 +754,12 @@ public sealed class TrayApp : IDisposable
         int known = 0, ok = 0; long best = long.MaxValue; string bestName = "";
         foreach (var s in list)
         {
-            if (!Settings.Pings.TryGetValue(s.Link, out var v)) continue;
+            if (!Settings.TryGetPing(s.Link, out var v)) continue;
             known++;
             if (v > 0) { ok++; if (v < best) { best = v; bestName = s.Name; } }
         }
         if (known == 0) return (null, null);
-        var last = list.Select(s => Settings.PingAt.TryGetValue(s.Link, out var a) ? a : 0).DefaultIfEmpty(0).Max();
+        var last = list.Select(s => Settings.TryGetPingAt(s.Link, out var a) ? a : 0).DefaultIfEmpty(0).Max();
         var when = last > 0 ? "Проверено " + Ago(last) + "." : "";
         if (ok == 0) return ($"Не ответил ни один из {list.Count}", when + " Нет ответа — не обязательно блокировка.");
         var bar = bestName.LastIndexOf('|');
@@ -784,8 +784,8 @@ public sealed class TrayApp : IDisposable
                 Name: Short(name.Length > 0 ? name : "Сервер", desc),
                 FullName: s.Name,
                 Desc: desc,
-                Ms: Settings.Pings.TryGetValue(s.Link, out var v) ? v : null,
-                Age: Settings.PingAt.TryGetValue(s.Link, out var at) ? (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at) / 60000 : null,
+                Ms: Settings.TryGetPing(s.Link, out var v) ? v : null,
+                Age: Settings.TryGetPingAt(s.Link, out var at) ? (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at) / 60000 : null,
                 Sel: !Settings.IsAuto && s == cur,
                 Connected: Vpn.State == VpnState.On && !Vpn.IsAutoConnected && s.Link == Vpn.ConnectedLink);
         }).ToList();
@@ -855,7 +855,7 @@ public sealed class TrayApp : IDisposable
         {
             var (fl, nm) = SplitFlag(s.Name);
             var d = Desc(s.Link);
-            return new UiAutoCandidate(s.Link, fl, Short(nm.Length > 0 ? nm : "Сервер", d), Settings.Pings.TryGetValue(s.Link, out var v) ? v : null);
+            return new UiAutoCandidate(s.Link, fl, Short(nm.Length > 0 ? nm : "Сервер", d), Settings.TryGetPing(s.Link, out var v) ? v : null);
         }).ToList();
 
         var rawServer = Vpn.State == VpnState.On ? Vpn.ServerName : cur?.Name ?? "";

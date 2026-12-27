@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace DanyaVPN;
@@ -43,9 +44,7 @@ public static class Probe
                     ss["sockopt"] = so;
                     ob["streamSettings"] = ss;
                 }
-            var path = Path.Combine(AppSettings.Dir, "probe.json");
-            File.WriteAllText(path, cfg.ToJsonString());
-            using var p = StartXray(path);
+            using var p = StartXray(cfg);
             try
             {
                 // Ждём, пока поднимется первый вход
@@ -69,7 +68,6 @@ public static class Probe
             finally
             {
                 try { if (!p.HasExited) p.Kill(); } catch { }
-                try { File.Delete(path); } catch { }
             }
         }
         return res;
@@ -102,8 +100,39 @@ public static class Probe
         return primary.Ms > 0 ? primary : await CheckEndpoint(FallbackUrl, 200).ConfigureAwait(false);
     }
 
-    internal static Task<HealthResult> LinkHealth(int port, CancellationToken ct) =>
-        LinkHealth((url, token) => Status(port, url, token), ct);
+    internal static async Task<HealthResult> LinkHealth(int port, CancellationToken ct)
+    {
+        using var http = Client(port, TimeSpan.FromSeconds(5), allowRedirects: false);
+
+        async Task<HealthResult> CheckWarmEndpoint(string url, int expected)
+        {
+            try
+            {
+                using var warm = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
+                    .ConfigureAwait(false);
+                var warmStatus = (int)warm.StatusCode;
+                if (warmStatus != expected)
+                    return new(-1, $"HTTP {warmStatus}");
+                await warm.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+
+                var sw = Stopwatch.StartNew();
+                using var r = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
+                    .ConfigureAwait(false);
+                var status = (int)r.StatusCode;
+                return status == expected
+                    ? new(Math.Max(1, sw.ElapsedMilliseconds), "")
+                    : new(-1, $"HTTP {status}");
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                return new(-1, CheckError(e));
+            }
+        }
+
+        var primary = await CheckWarmEndpoint(TestUrl, 204).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return primary.Ms > 0 ? primary : await CheckWarmEndpoint(FallbackUrl, 200).ConfigureAwait(false);
+    }
 
     internal static async Task<int> Status(int port, string url, CancellationToken ct)
     {
@@ -134,33 +163,82 @@ public static class Probe
         catch { return -1; }
     }
 
-    /// <summary>Скорость через VPN (Мбит/с): вниз ≤ 8 с / 25 МБ, вверх ≤ 8 с / 6 МБ.</summary>
+    /// <summary>Скорость через VPN (Мбит/с): вниз ≤ 5 с / 25 МБ, вверх ≤ 4 с / 8 МБ.</summary>
     public static async Task<(double down, double up)> Speed(CancellationToken ct = default)
     {
         double down = -1, up = -1;
+        using var h = Client(XrayConfig.SpdPort, TimeSpan.FromSeconds(20));
         try
         {
-            using var h = Client(XrayConfig.SpdPort, TimeSpan.FromSeconds(20));
             using var r = await h.GetAsync("https://speed.cloudflare.com/__down?bytes=25000000", HttpCompletionOption.ResponseHeadersRead, ct);
-            await using var s = await r.Content.ReadAsStreamAsync(ct);
-            var buf = new byte[1 << 16];
-            long bytes = 0;
-            var sw = Stopwatch.StartNew();
-            int n;
-            while ((n = await s.ReadAsync(buf, ct)) > 0) { bytes += n; if (sw.ElapsedMilliseconds > 8000) break; }
-            down = bytes * 8 / sw.Elapsed.TotalSeconds / 1e6;
+            if (r.IsSuccessStatusCode)
+            {
+                await using var s = await r.Content.ReadAsStreamAsync(ct);
+                var buf = new byte[1 << 16];
+                long bytes = 0;
+                var sw = Stopwatch.StartNew();
+                int n;
+                while ((n = await s.ReadAsync(buf, ct)) > 0)
+                {
+                    bytes += n;
+                    if (sw.ElapsedMilliseconds >= 5000) break;
+                }
+                sw.Stop();
+                if (bytes > 0 && sw.Elapsed.TotalSeconds > 0)
+                    down = bytes * 8.0 / sw.Elapsed.TotalSeconds / 1e6;
+            }
         }
         catch { }
         try
         {
-            using var h = Client(XrayConfig.SpdPort, TimeSpan.FromSeconds(20));
-            var data = new byte[6_000_000];
-            var sw = Stopwatch.StartNew();
-            using var r = await h.PostAsync("https://speed.cloudflare.com/__up", new ByteArrayContent(data), ct);
-            up = data.Length * 8 / sw.Elapsed.TotalSeconds / 1e6;
+            if (down < 0)
+            {
+                try
+                {
+                    using var warm = await h.GetAsync("https://speed.cloudflare.com/__down?bytes=0", ct);
+                }
+                catch { }
+            }
+            var content = new TimedUploadContent(8_000_000, 4000);
+            using var r = await h.PostAsync("https://speed.cloudflare.com/__up", content, ct);
+            var elapsedSec = content.StartTimestamp > 0
+                ? Stopwatch.GetElapsedTime(content.StartTimestamp).TotalSeconds
+                : 0;
+            if (r.IsSuccessStatusCode && content.SentBytes > 0 && elapsedSec > 0)
+                up = content.SentBytes * 8.0 / elapsedSec / 1e6;
         }
         catch { }
         return (down, up);
+    }
+
+    sealed class TimedUploadContent(int maxBytes, int limitMs) : HttpContent
+    {
+        public long SentBytes { get; private set; }
+        public long StartTimestamp { get; private set; }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token)
+        {
+            var buf = new byte[1 << 16];
+            long sent = 0;
+            StartTimestamp = Stopwatch.GetTimestamp();
+            while (sent < maxBytes && Stopwatch.GetElapsedTime(StartTimestamp).TotalMilliseconds < limitMs)
+            {
+                var n = (int)Math.Min(buf.Length, maxBytes - sent);
+                await stream.WriteAsync(buf.AsMemory(0, n), token);
+                sent += n;
+            }
+            await stream.FlushAsync(token);
+            SentBytes = sent;
+        }
     }
 
     static HttpClient Client(int socksPort, TimeSpan timeout, bool allowRedirects = true)
@@ -176,17 +254,20 @@ public static class Probe
         }) { Timeout = timeout };
     }
 
-    static Process StartXray(string config)
+    static Process StartXray(JsonNode cfg)
     {
         var xray = Path.Combine(VpnService.CoreDir, "xray.exe");
-        var psi = new ProcessStartInfo(xray, $"run -c \"{config}\"")
+        var psi = new ProcessStartInfo(xray, "run -format json -c stdin:")
         {
             WorkingDirectory = VpnService.CoreDir, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
         };
         psi.Environment["XRAY_LOCATION_ASSET"] = GeoAssets.Resolve(VpnService.CoreDir);
         var p = Process.Start(psi)!;
         p.BeginOutputReadLine(); p.BeginErrorReadLine();
+        var bytes = Encoding.UTF8.GetBytes(cfg.ToJsonString());
+        using (var input = p.StandardInput.BaseStream)
+            input.Write(bytes, 0, bytes.Length);
         return p;
     }
 

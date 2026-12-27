@@ -282,7 +282,7 @@ final class XrayConfig {
         // Локальный вход Updater: два фиксированных сервиса на loopback сервера DanyaVPN.
         JSONObject upd = new JSONObject().put("type", "field")
                 .put("inboundTag", new JSONArray().put("upd-in"))
-                .put("ip", new JSONArray().put("127.0.0.1/32")).put("port", "8088,8089")
+                .put("ip", new JSONArray().put("127.0.0.1/32")).put("port", "8088,8089,8090")
                 .put(many ? "balancerTag" : "outboundTag", "proxy");
         if (!many && Updater.isTrustedUpdateChannel(links.get(0))) {
             rules.put(upd);
@@ -296,6 +296,7 @@ final class XrayConfig {
                 .put("inboundTag", new JSONArray().put("tun-in"))
                 .put("network", "tcp,udp").put("port", "53")
                 .put("outboundTag", "dns-out"));
+        String dnsProxyTag = many ? "proxy-1" : "proxy";
         if (splitDns) {
             rules.put(new JSONObject().put("type", "field")
                     .put("inboundTag", new JSONArray().put("dns-internal"))
@@ -307,11 +308,11 @@ final class XrayConfig {
                     .put("port", "443").put("outboundTag", "direct"));
             rules.put(new JSONObject().put("type", "field")
                     .put("inboundTag", new JSONArray().put("dns-internal"))
-                    .put(many ? "balancerTag" : "outboundTag", "proxy"));
+                    .put("outboundTag", dnsProxyTag));
         } else {
             rules.put(new JSONObject().put("type", "field")
                     .put("inboundTag", new JSONArray().put("dns-internal"))
-                    .put(many ? "balancerTag" : "outboundTag", "proxy"));
+                    .put("outboundTag", dnsProxyTag));
         }
         List<String> first = new ArrayList<>(serverIps);
         first.add("geoip:private");
@@ -360,25 +361,30 @@ final class XrayConfig {
                         .put("domains", ps)
                         .put("skipFallback", true));
             }
-            JSONArray ruDom = new JSONArray();
-            if (!p.directSites.isEmpty()) {
-                for (String s : p.directSites) ruDom.put(s);
+            if (!p.globalProxy) {
+                // Режим B-ai: все домены вне ProxySites идут напрямую — резолвим их через Yandex DoH без NL geo-mismatch.
+                dnsServers.put("https://common.dot.dns.yandex.net/dns-query");
             } else {
-                for (String s : new String[]{
-                        "geosite:category-ru", "domain:ru", "domain:su", "domain:xn--p1ai",
-                        "domain:oneme.app", "domain:vk.com", "domain:vk.me", "domain:userapi.com",
-                        "domain:ya.ru", "domain:yandex.net", "domain:yastatic.net",
-                        "domain:ozonusercontent.com", "domain:wbbasket.ru", "domain:wbstatic.net",
-                        "domain:avito.st", "domain:2gis.com", "domain:gu-st.ru",
-                        "domain:tbank.ru", "domain:sberbank.com", "domain:alfabank.com", "domain:vtb.com", "domain:nspk.ru"
-                }) ruDom.put(s);
+                JSONArray ruDom = new JSONArray();
+                if (!p.directSites.isEmpty()) {
+                    for (String s : p.directSites) ruDom.put(s);
+                } else {
+                    for (String s : new String[]{
+                            "geosite:category-ru", "domain:ru", "domain:su", "domain:xn--p1ai",
+                            "domain:oneme.app", "domain:vk.com", "domain:vk.me", "domain:userapi.com",
+                            "domain:ya.ru", "domain:yandex.net", "domain:yastatic.net",
+                            "domain:ozonusercontent.com", "domain:wbbasket.ru", "domain:wbstatic.net",
+                            "domain:avito.st", "domain:2gis.com", "domain:gu-st.ru",
+                            "domain:tbank.ru", "domain:sberbank.com", "domain:alfabank.com", "domain:vtb.com", "domain:nspk.ru"
+                    }) ruDom.put(s);
+                }
+                for (String sd : serverDomains) ruDom.put(sd);
+                dnsServers.put(new JSONObject()
+                        .put("address", "https://common.dot.dns.yandex.net/dns-query")
+                        .put("skipFallback", true)
+                        .put("domains", ruDom));
+                dnsServers.put("1.1.1.1").put("8.8.8.8");
             }
-            for (String sd : serverDomains) ruDom.put(sd);
-            dnsServers.put(new JSONObject()
-                    .put("address", "https://common.dot.dns.yandex.net/dns-query")
-                    .put("skipFallback", true)
-                    .put("domains", ruDom));
-            dnsServers.put("1.1.1.1").put("8.8.8.8");
             dnsCfg = new JSONObject()
                     .put("tag", "dns-internal")
                     .put("queryStrategy", "UseIPv4")
@@ -583,6 +589,7 @@ final class XrayConfig {
                 break;
             case "xhttp": case "splithttp": {
                 s.put("network", "xhttp");
+                s.put("sockopt", new JSONObject().put("tcpNoDelay", true));
                 // xmux не трогаем (умолчания ядра). В 1.4.3 пробовали maxConcurrency 4-8 и замену соединений
                 // каждые 10–15 мин: телефон держал ~24 соединения к серверу вместо 3–5, а новые соединения
                 // из дома (МГТС) начали через раз зависать — откатили в 1.4.4.

@@ -3,31 +3,30 @@
              x:Class="DanyaVPN.App"
              RequestedThemeVariant="Dark">
   <Application.Resources>
-    <FontFamily x:Key="InterFont">fonts:Inter#Inter, Segoe UI</FontFamily>
+    <FontFamily x:Key="AppFont">avares://DanyaVPN/Assets/Fonts#Manrope, Segoe UI</FontFamily>
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />
 
     <Style Selector="Window">
-      <Setter Property="FontFamily" Value="{StaticResource InterFont}" />
+      <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
       <Setter Property="FontSize" Value="14" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
       <Setter Property="Background" Value="{DynamicResource BgBrush}" />
     </Style>
 
     <Style Selector="TextBlock">
-      <Setter Property="FontFamily" Value="{StaticResource InterFont}" />
+      <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
     </Style>
 
     <Style Selector="Button.dvBtn">
       <Setter Property="Background" Value="{DynamicResource TileBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
       <Setter Property="CornerRadius" Value="19" />
       <Setter Property="Height" Value="38" />
       <Setter Property="Padding" Value="14,0" />
-      <Setter Property="FontFamily" Value="{StaticResource InterFont}" />
+      <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
       <Setter Property="FontSize" Value="13.5" />
       <Setter Property="FontWeight" Value="Medium" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -38,13 +37,11 @@
       <Setter Property="Transitions">
         <Transitions>
           <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
-          <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
         </Transitions>
       </Setter>
     </Style>
     <Style Selector="Button.dvBtn:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource TileHoverBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     </Style>
     <Style Selector="Button.dvBtn:pressed">
@@ -52,7 +49,6 @@
     </Style>
     <Style Selector="Button.dvBtn:pressed /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     </Style>
     <Style Selector="Button.dvBtn:disabled">
@@ -66,13 +62,12 @@
     </Style>
     <Style Selector="Button.dvBtn.acc">
       <Setter Property="Background" Value="{DynamicResource AccBgBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource AccTextBrush}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.dvBtn.acc:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource AccBgBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}" />
+      <Setter Property="Background" Value="{DynamicResource AccTintBgBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource AccTextBrush}" />
     </Style>
 
@@ -138,7 +133,7 @@
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-      <Setter Property="FontFamily" Value="{StaticResource InterFont}" />
+      <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
       <Setter Property="FontSize" Value="13.5" />
       <Setter Property="FontWeight" Value="Medium" />
       <Setter Property="Cursor" Value="Hand" />
@@ -170,9 +165,8 @@
 
     <Style Selector="Button.srvRow">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="13" />
       <Setter Property="MinHeight" Value="58" />
       <Setter Property="Padding" Value="12,8,14,8" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -183,13 +177,12 @@
       <Setter Property="Transitions">
         <Transitions>
           <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
-          <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
         </Transitions>
       </Setter>
     </Style>
     <Style Selector="Button.srvRow:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource TileBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="Button.srvRow:pressed">
       <Setter Property="RenderTransform" Value="scale(0.988)" />
@@ -199,22 +192,21 @@
     </Style>
     <Style Selector="Button.srvRow.sel">
       <Setter Property="Background" Value="{DynamicResource AccTintBgBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccTintBorderBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="Button.srvRow.sel:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource AccTintBgBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
     </Style>
 
     <Style Selector="Button.segBtn">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="10" />
-      <Setter Property="Height" Value="33" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="Height" Value="34" />
       <Setter Property="Padding" Value="8,0" />
       <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-      <Setter Property="FontFamily" Value="{StaticResource InterFont}" />
+      <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
       <Setter Property="FontSize" Value="12.5" />
       <Setter Property="FontWeight" Value="Medium" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -229,24 +221,24 @@
     </Style>
     <Style Selector="Button.segBtn:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     </Style>
     <Style Selector="Button.segBtn:pressed /template/ ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     </Style>
     <Style Selector="Button.segBtn.active">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource AccTextBrush}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.segBtn.active:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource AccTextBrush}" />
     </Style>
 
     <Style Selector="ScrollBar:vertical">
@@ -271,7 +263,7 @@
       <Setter Property="Padding" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
       <Setter Property="CaretBrush" Value="{DynamicResource AccBrush}" />
-      <Setter Property="FontFamily" Value="{StaticResource InterFont}" />
+      <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
       <Setter Property="FontSize" Value="13.5" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
@@ -293,7 +285,7 @@
       <Setter Property="Padding" Value="14,0" />
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
       <Setter Property="CaretBrush" Value="{DynamicResource AccBrush}" />
-      <Setter Property="FontFamily" Value="{StaticResource InterFont}" />
+      <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
       <Setter Property="FontSize" Value="13.5" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
@@ -323,8 +315,7 @@
       <Setter Property="Height" Value="32" />
       <Setter Property="CornerRadius" Value="10" />
       <Setter Property="Background" Value="{DynamicResource TileBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderThickness" Value="0" />
       <Setter Property="ClipToBounds" Value="True" />
     </Style>
 
@@ -363,8 +354,7 @@
 
     <Style Selector="Button.optBtn">
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderThickness" Value="0" />
       <Setter Property="CornerRadius" Value="14" />
       <Setter Property="Padding" Value="13" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -372,15 +362,13 @@
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.optBtn:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource Panel2Brush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+      <Setter Property="Background" Value="{DynamicResource TileHoverBrush}" />
     </Style>
 
     <Style Selector="Button.smartTile">
       <Setter Property="Background" Value="{DynamicResource TileBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="14" />
       <Setter Property="Padding" Value="0" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -391,20 +379,19 @@
       <Setter Property="Transitions">
         <Transitions>
           <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
-          <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
         </Transitions>
       </Setter>
     </Style>
     <Style Selector="Button.smartTile:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource TileHoverBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="Button.smartTile:pressed">
       <Setter Property="RenderTransform" Value="scale(0.975)" />
     </Style>
     <Style Selector="Button.smartTile:pressed /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource AccBorderBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="Button.smartTile:disabled">
       <Setter Property="Opacity" Value="0.65" />

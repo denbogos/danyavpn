@@ -214,9 +214,10 @@ public static class XrayConfig
                 ["type"] = "field", ["inboundTag"] = new JsonArray("tun-in"),
                 ["network"] = "tcp,udp", ["port"] = "53", ["outboundTag"] = "dns-out",
             });
+        string dnsProxyTag = many ? "proxy-1" : "proxy";
         if (splitDns)
         {
-            // Только внутренний Yandex DoH идёт напрямую. Остальные DNS-запросы идут в VPN.
+            // Только внутренний Yandex DoH идёт напрямую. Остальные DNS-запросы идут через sticky proxy-1 (в Auto).
             rules.Add(new JsonObject
             {
                 ["type"] = "field", ["inboundTag"] = new JsonArray("dns-internal"),
@@ -229,14 +230,14 @@ public static class XrayConfig
             });
             rules.Add(new JsonObject
             {
-                ["type"] = "field", ["inboundTag"] = new JsonArray("dns-internal"), [proxyField] = "proxy",
+                ["type"] = "field", ["inboundTag"] = new JsonArray("dns-internal"), ["outboundTag"] = dnsProxyTag,
             });
         }
         else
         {
             rules.Add(new JsonObject
             {
-                ["type"] = "field", ["inboundTag"] = new JsonArray("dns-internal"), [proxyField] = "proxy",
+                ["type"] = "field", ["inboundTag"] = new JsonArray("dns-internal"), ["outboundTag"] = dnsProxyTag,
             });
         }
         var directFirstIps = new List<string>(serverIps) { "geoip:private" };
@@ -284,16 +285,24 @@ public static class XrayConfig
                     ["skipFallback"] = true,
                 });
             }
-            var ruDomainsArr = new JsonArray(ruDnsDomains.Select(x => (JsonNode)x!).ToArray());
-            foreach (var sd in serverDomains) ruDomainsArr.Add(JsonValue.Create(sd));
-            dnsServers.Add(new JsonObject
+            if (!p.GlobalProxy)
             {
-                ["address"] = "https://common.dot.dns.yandex.net/dns-query",
-                ["skipFallback"] = true,
-                ["domains"] = ruDomainsArr,
-            });
-            dnsServers.Add(JsonValue.Create("1.1.1.1"));
-            dnsServers.Add(JsonValue.Create("8.8.8.8"));
+                // Режим B-ai: все домены вне ProxySites идут напрямую — резолвим их через Yandex DoH без NL geo-mismatch.
+                dnsServers.Add(JsonValue.Create("https://common.dot.dns.yandex.net/dns-query"));
+            }
+            else
+            {
+                var ruDomainsArr = new JsonArray(ruDnsDomains.Select(x => (JsonNode)x!).ToArray());
+                foreach (var sd in serverDomains) ruDomainsArr.Add(JsonValue.Create(sd));
+                dnsServers.Add(new JsonObject
+                {
+                    ["address"] = "https://common.dot.dns.yandex.net/dns-query",
+                    ["skipFallback"] = true,
+                    ["domains"] = ruDomainsArr,
+                });
+                dnsServers.Add(JsonValue.Create("1.1.1.1"));
+                dnsServers.Add(JsonValue.Create("8.8.8.8"));
+            }
             dnsCfg = new JsonObject
             {
                 ["tag"] = "dns-internal",
@@ -367,6 +376,35 @@ public static class XrayConfig
             ["log"] = new JsonObject { ["loglevel"] = "none" },
             ["inbounds"] = inb, ["outbounds"] = outb,
             ["routing"] = new JsonObject { ["rules"] = rules },
+        };
+    }
+
+    /// <summary>
+    /// Служебный микро-туннель без TUN: пробрасывает 127.0.0.1:localPort → 127.0.0.1:8089 на сервере DanyaVPN.
+    /// </summary>
+    public static JsonObject AdminTunnel(Link link, int localPort, string? physicalNic)
+    {
+        var ob = link.Outbound("admin");
+        if (!string.IsNullOrWhiteSpace(physicalNic))
+        {
+            var ss = ob["streamSettings"] as JsonObject ?? new JsonObject();
+            var so = ss["sockopt"] as JsonObject ?? new JsonObject();
+            so["interface"] = physicalNic;
+            ss["sockopt"] = so;
+            ob["streamSettings"] = ss;
+        }
+        return new JsonObject
+        {
+            ["log"] = new JsonObject { ["loglevel"] = "warning" },
+            ["inbounds"] = new JsonArray(new JsonObject
+            {
+                ["tag"] = "admin-in",
+                ["protocol"] = "dokodemo-door",
+                ["listen"] = "127.0.0.1",
+                ["port"] = localPort,
+                ["settings"] = new JsonObject { ["address"] = "127.0.0.1", ["port"] = 8089, ["network"] = "tcp" },
+            }),
+            ["outbounds"] = new JsonArray(ob),
         };
     }
 

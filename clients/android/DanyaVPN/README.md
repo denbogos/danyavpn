@@ -14,7 +14,7 @@
 
 ## Сборка (без Gradle)
 ```
-pwsh -File build.ps1 -Out "$env:USERPROFILE\DanyaVPN\dist\DanyaVPN-android.apk"
+pwsh -File build.ps1 -Out "$env:USERPROFILE\Desktop\Claude\DanyaVPN\Приложения\DanyaVPN-android.apk"
 ```
 Нужно: Android SDK (platforms;android-35, build-tools;35.0.0), JDK, `%LOCALAPPDATA%\DanyaVPN\android\libv2ray.aar`,
 базы в `%LOCALAPPDATA%\DanyaVPN\core`. Ключ подписи — `%LOCALAPPDATA%\DanyaVPN\android-signing`

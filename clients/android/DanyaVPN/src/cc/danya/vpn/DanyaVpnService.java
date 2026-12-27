@@ -95,6 +95,52 @@ public final class DanyaVpnService extends VpnService {
         if (service != null) service.checkHealth(false);
     }
 
+    /** Синхронная проверка задержки (вызывать из фонового потока до теста скорости). */
+    static void checkNowSync() {
+        DanyaVpnService service = activeService;
+        if (service == null) return;
+        CoreClient session = liveCore;
+        if (!isActiveCore(session) || service.networkChanging) return;
+        final int[] tokenHolder = {-1};
+        java.util.concurrent.CountDownLatch prep = new java.util.concurrent.CountDownLatch(1);
+        service.main.post(() -> {
+            try {
+                if (isActiveCore(session) && !service.networkChanging && !service.healthPending) {
+                    service.healthPending = true;
+                    tokenHolder[0] = service.healthGeneration;
+                    health = Health.CHECKING;
+                    checkMs = -1;
+                    checkedAt = 0;
+                    service.publishState();
+                }
+            } finally {
+                prep.countDown();
+            }
+        });
+        try { prep.await(2, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+        int token = tokenHolder[0];
+        if (token < 0) return;
+        ViaVpn.HealthResult result = ViaVpn.checkWarmHealth();
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        service.main.post(() -> {
+            try {
+                if (!service.isCurrentProbe(session, token)) return;
+                service.healthPending = false;
+                checkMs = result.ms;
+                checkedAt = System.currentTimeMillis();
+                healthDetail = result.detail;
+                health = result.ms > 0 ? Health.OK : Health.FAILED;
+                if (result.ms > 0) service.watchFails = 0;
+                service.publishState();
+            } finally {
+                done.countDown();
+            }
+        });
+        try { done.await(2, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
     static CoreClient activeUpdateCore() {
         CoreClient active = liveCore;
         if (!isActiveCore(active)) return null;
@@ -369,7 +415,7 @@ public final class DanyaVpnService extends VpnService {
             if (state != State.ON) return;
             if (!getSystemService(android.os.PowerManager.class).isInteractive()) return;
             flushTraffic(DanyaVpnService.this);
-            checkHealth(true);
+            if (!Probe.speeding) checkHealth(true);
             main.postDelayed(this, WATCH_MS);
         }
     };
@@ -388,6 +434,7 @@ public final class DanyaVpnService extends VpnService {
     }
 
     private void checkHealth(boolean periodic) {
+        if (periodic && Probe.speeding) return;
         CoreClient session = liveCore;
         if (!isActiveCore(session) || healthPending || networkChanging) return;
         int token = healthGeneration;
@@ -400,10 +447,7 @@ public final class DanyaVpnService extends VpnService {
         publishState();
         probes.execute(() -> {
             if (!isCurrentProbe(session, token)) return;
-            ViaVpn.HealthResult result = ViaVpn.checkHealth(url -> {
-                if (!isCurrentProbe(session, token)) throw new java.util.concurrent.CancellationException();
-                return ViaVpn.status(url);
-            });
+            ViaVpn.HealthResult result = ViaVpn.checkWarmHealth();
             main.post(() -> {
                 if (!isCurrentProbe(session, token)) return;
                 healthPending = false;
@@ -563,10 +607,7 @@ public final class DanyaVpnService extends VpnService {
         int token = healthGeneration;
         probes.execute(() -> {
             if (!isCurrentProbe(session, token)) return;
-            ViaVpn.HealthResult result = ViaVpn.checkHealth(url -> {
-                if (!isCurrentProbe(session, token)) throw new java.util.concurrent.CancellationException();
-                return ViaVpn.status(url);
-            });
+            ViaVpn.HealthResult result = ViaVpn.checkWarmHealth();
             main.post(() -> {
                 if (!wanted || underlyingNetwork == null || !isCurrentProbe(session, token)) return;
                 if (result.ms > 0) {

@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DanyaVPN</AssemblyName>
     <RootNamespace>DanyaVPN</RootNamespace>
-    <Version>2.4.2</Version>
+    <Version>2.5.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
@@ -38,7 +38,6 @@
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.2.5" />
     <PackageReference Include="Avalonia.Desktop" Version="11.2.5" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.5" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.5" />
   </ItemGroup>
 
@@ -48,9 +47,10 @@
     <None Include="..\..\common\routing-overlay.json" Link="profiles\routing-overlay.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- Встроенные ресурсы интерфейса Avalonia (иконка приложения) -->
+  <!-- Встроенные ресурсы интерфейса Avalonia (иконка приложения и шрифты Manrope) -->
   <ItemGroup>
     <AvaloniaResource Include="app.ico" />
+    <AvaloniaResource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
 
 </Project>

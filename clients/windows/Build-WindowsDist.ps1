@@ -1,4 +1,4 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 <#
 .SYNOPSIS
   Собирает чистые (без секретов и личных ссылок) дистрибутивы DanyaVPN для Windows x64:
@@ -234,7 +234,7 @@ try {
     }
     $textFiles = Get-ChildItem -LiteralPath $appStage -Recurse -File |
         Where-Object { $_.Extension -in '.json', '.txt', '.html', '.js', '.css' }
-    $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088'
+    $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088|127\.0\.0\.1:8090'
     foreach ($tf in $textFiles) {
         if (Select-String -LiteralPath $tf.FullName -Pattern $secretRx -Quiet) {
             throw "Обнаружены секреты или IP сервера в файле сборки: $($tf.FullName)"
@@ -249,12 +249,13 @@ try {
             $flags = [System.Reflection.BindingFlags]'Public,NonPublic,Static'
             $vals = [ordered]@{
                 Flavor               = [string]$t.GetField('Flavor', $flags).GetRawConstantValue()
-                IsPersonal           = [bool]$t.GetField('IsPersonal', $flags).GetRawConstantValue()
+                IsPersonal           = [bool]$t.GetField('IsPersonal', $flags).GetValue($null)
                 EndpointManifestUrl  = [string]$t.GetField('EndpointManifestUrl', $flags).GetRawConstantValue()
                 EndpointPublicKey    = [string]$t.GetField('EndpointPublicKey', $flags).GetRawConstantValue()
                 HostkeyRealitySha256 = [string]$t.GetField('HostkeyRealitySha256', $flags).GetRawConstantValue()
                 WindowsOtaKey        = [string]$t.GetField('WindowsOtaKey', $flags).GetRawConstantValue()
                 WindowsOtaChannel    = [string]$t.GetField('WindowsOtaChannel', $flags).GetRawConstantValue()
+                RemoteServerHost     = [string]$t.GetField('RemoteServerHost', $flags).GetRawConstantValue()
             }
             $vals | ConvertTo-Json -Compress
         } -Args $dllPath
@@ -262,12 +263,12 @@ try {
         $bc = $bcCheck | ConvertFrom-Json
         if ($bc.Flavor -ne 'public' -or $bc.IsPersonal -ne $false -or
             $bc.EndpointManifestUrl -or $bc.EndpointPublicKey -or $bc.HostkeyRealitySha256 -or
-            $bc.WindowsOtaKey -or $bc.WindowsOtaChannel) {
+            $bc.WindowsOtaKey -or $bc.WindowsOtaChannel -or $bc.RemoteServerHost) {
             throw 'В публичной сборке DanyaVPN.dll обнаружены непустые личные константы BuildConfig!'
         }
 
         $needles = [System.Collections.Generic.List[string]]::new()
-        $needles.Add('127.0.0.1:8088')
+        foreach ($ip in '82.47.160.127', '185.45.192.80', '37.202.220.101', '127.0.0.1:8088', '127.0.0.1:8090') { $needles.Add($ip) }
         $localCfg = Join-Path $clientsDir 'personal.local.json'
         if (Test-Path -LiteralPath $localCfg -PathType Leaf) {
             $cfgObj = Get-Content -LiteralPath $localCfg -Raw -Encoding utf8 | ConvertFrom-Json

@@ -13,6 +13,9 @@ openaiapi-site.azureedge.net
 featureassets.org
 prodregistryv2.org
 livekit.cloud
+arkoselabs.com
+funcaptcha.com
+auth0.com
 
 # --- Anthropic / Claude ---
 anthropic.com
@@ -64,6 +67,9 @@ content-cloudcode-pa.googleapis.com
 cloudaicompanion.googleapis.com
 codeassist.google.com
 geller-pa.googleapis.com
+ggpht.com
+recaptcha.net
+alkalicore-pa.clients6.googleapis.com
 
 # --- Проверки Cloudflare и фичефлаги, которые грузят ИИ-сайты ---
 challenges.cloudflare.com
@@ -72,8 +78,12 @@ featuregates.org
 
 # --- Другие ИИ-сервисы и API ---
 perplexity.ai
+perplexity.com
 pplx.ai
+pplx-res.cloudinary.com
 x.ai
+x.com
+twimg.com
 grok.com
 mistral.ai
 cohere.com
@@ -83,16 +93,43 @@ openrouter.ai
 groq.com
 together.ai
 replicate.com
+replicate.delivery
 midjourney.com
 poe.com
+poecdn.net
 character.ai
+characterai.io
+clerk.accounts.dev
 elevenlabs.io
 runwayml.com
 suno.com
+suno.ai
 cursor.com
 cursor.sh
+cursor-cdn.com
+workos.com
+github.com
+api.github.com
+githubusercontent.com
+githubassets.com
 githubcopilot.com
 copilot.microsoft.com
+copilot.cloud.microsoft
+sydney.bing.com
+edgeservices.bing.com
+login.microsoftonline.com
+login.live.com
+msauth.net
+msftauth.net
+deepseek.com
+kimi.moonshot.cn
+qwen.ai
+windsurf.com
+codeium.com
+v0.dev
+lovable.dev
+bolt.new
+manus.im
 deepl.com
 
 # --- Не ИИ, но заблокированы в РФ и плохо работают через Zapret (только сайт; торренты идут напрямую) ---
