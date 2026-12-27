@@ -664,7 +664,7 @@ public partial class MainWindow : Window
             ProxyNoteBody.IsVisible = _proxyNoteOpen;
         }
 
-        // Две умные плитки 38/62 (Задержка + Скорость)
+        // Карточка задержки и скорости
         var checkLine = s.Check.Line;
         var checkKind = s.Check.Kind;
         if (on && string.IsNullOrEmpty(checkLine) && s.Health.State == "Failed" && !string.IsNullOrEmpty(s.Health.Detail))
@@ -796,46 +796,8 @@ public partial class MainWindow : Window
     {
         var via = s.Test ? "прокси" : "VPN";
         bool checking = s.Health.State == "Checking";
-        bool failed = s.Health.State == "Failed";
+        bool speeding = s.Check.Speeding;
 
-        // ---------- Левая плитка (38%): Задержка ----------
-        string dotBrush = "DimBrush";
-        string? dotGlow = null;
-        if (!checking)
-        {
-            if (failed || s.Check.Ms < 0) { dotBrush = "ErrBrush"; dotGlow = "DotGlowErr"; }
-            else if (s.Check.Ms is > 0 and < 300) { dotBrush = "AccBrush"; dotGlow = "DotGlowAcc"; }
-            else if (s.Check.Ms is >= 300 and < 800) { dotBrush = "WarnBrush"; dotGlow = "DotGlowWarn"; }
-            else if (s.Check.Ms >= 800) { dotBrush = "ErrBrush"; dotGlow = "DotGlowErr"; }
-        }
-
-        var latTop = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto") };
-        latTop.Children.Add(new TextBlock
-        {
-            Text = "Задержка",
-            FontSize = 11,
-            FontWeight = FontWeight.Medium,
-            Foreground = Res("MutedBrush"),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var dot = new Border
-        {
-            Width = 6,
-            Height = 6,
-            CornerRadius = new CornerRadius(3),
-            Background = Res(dotBrush),
-            BoxShadow = dotGlow is not null ? ResShadow(dotGlow) : default,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Grid.SetColumn(dot, 1);
-        latTop.Children.Add(dot);
-
-        var latVal = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
         string latText;
         if (s.Check.Ms > 0)
         {
@@ -851,219 +813,79 @@ public partial class MainWindow : Window
             _latCurrentVal = 0;
             latText = checking ? "…" : "—";
         }
-        var latTb = new TextBlock
-        {
-            Text = latText,
-            FontSize = 21,
-            FontWeight = FontWeight.SemiBold,
-            LetterSpacing = -0.5,
-            FontFeatures = TnumFeatures,
-            Foreground = Res(s.Check.Ms > 0 ? "TextBrush" : "DimBrush"),
-            VerticalAlignment = VerticalAlignment.Bottom,
-            LineHeight = 22,
-        };
-        _latValTb = s.Check.Ms > 0 ? latTb : null;
-        latVal.Children.Add(latTb);
-        if (s.Check.Ms > 0)
-        {
-            latVal.Children.Add(new TextBlock
-            {
-                Text = "мс",
-                FontSize = 11,
-                FontWeight = FontWeight.Medium,
-                Foreground = Res("MutedBrush"),
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 0, 2),
-            });
-        }
+        LatencyTileBtn.Content = MetricColumn("Задержка", latText, "мс", s.Check.Ms > 0, out _latValTb);
+        ToolTip.SetTip(LatencyTileBtn, $"Задержка через {via}\nНажмите для повторного замера");
 
-        var latSub = new TextBlock
-        {
-            Text = checking ? "Проверяю…" : "Проверить",
-            FontSize = 10.5,
-            FontWeight = FontWeight.Medium,
-            Foreground = Res("DimBrush"),
-        };
-
-        var latRoot = new Grid { RowDefinitions = RowDefinitions.Parse("Auto,*,Auto"), Margin = new Thickness(11, 10, 11, 9) };
-        Grid.SetRow(latTop, 0);
-        Grid.SetRow(latVal, 1);
-        Grid.SetRow(latSub, 2);
-        latRoot.Children.Add(latTop);
-        latRoot.Children.Add(latVal);
-        latRoot.Children.Add(latSub);
-        LatencyTileBtn.Content = latRoot;
-        var atPart = string.IsNullOrEmpty(s.Health.At) ? "" : $" · проверено в {s.Health.At}";
-        ToolTip.SetTip(LatencyTileBtn, $"Задержка через {via}{atPart}\nНажмите, чтобы перепроверить связь");
-
-        // ---------- Правая плитка (62%): Скорость ----------
-        bool speeding = s.Check.Speeding;
-        bool hasMeasured = s.Check.Down >= 0 || s.Check.Up >= 0;
         SpeedTileBtn.IsEnabled = !speeding;
+        var speeds = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,1,*") };
+        var down = SpeedColumn("Входящая", "arrDownOpen", "AccBrush", s.Check.Down,
+            ref _lastDownTarget, ref _downStartVal, ref _downCurrentVal, ref _downTargetVal, ref _downAnimStart, out _downValTb);
+        var up = SpeedColumn("Исходящая", "arrUpOpen", "UpBrush", s.Check.Up,
+            ref _lastUpTarget, ref _upStartVal, ref _upCurrentVal, ref _upTargetVal, ref _upAnimStart, out _upValTb);
+        var divider = new Border { Background = Res("LineBrush"), Margin = new Thickness(0, 14) };
+        Grid.SetColumn(divider, 1);
+        Grid.SetColumn(up, 2);
+        speeds.Children.Add(down);
+        speeds.Children.Add(divider);
+        speeds.Children.Add(up);
+        SpeedTileBtn.Content = speeds;
+        ToolTip.SetTip(SpeedTileBtn, $"Измерить загрузку и отдачу через {via}");
 
-        var spdTop = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto") };
-        spdTop.Children.Add(new TextBlock
+        Control SpeedColumn(string label, string icon, string brush, double value,
+            ref double last, ref double start, ref double current, ref double target, ref double anim, out TextBlock? block)
         {
-            Text = "Скорость",
-            FontSize = 11,
-            FontWeight = FontWeight.Medium,
-            Foreground = Res("MutedBrush"),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var spdMeta = new TextBlock
-        {
-            Text = speeding ? "…" : (hasMeasured && !string.IsNullOrEmpty(s.Check.SpeedAt) ? s.Check.SpeedAt : "›"),
-            FontSize = speeding || hasMeasured ? 10.5 : 13,
-            FontWeight = FontWeight.Medium,
-            FontFeatures = TnumFeatures,
-            Foreground = Res("DimBrush"),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = speeding || hasMeasured ? default : new Thickness(0, -2, 0, 0),
-        };
-        Grid.SetColumn(spdMeta, 1);
-        spdTop.Children.Add(spdMeta);
-
-        var spdRoot = new Grid { Margin = new Thickness(12, 10, 12, 9) };
-        if (speeding)
-        {
-            _lastDownTarget = -1; _lastUpTarget = -1;
-            _downAnimStart = -1; _upAnimStart = -1;
-            _downValTb = null; _upValTb = null;
-
-            spdRoot.RowDefinitions = RowDefinitions.Parse("Auto,*,Auto");
-            Grid.SetRow(spdTop, 0);
-            spdRoot.Children.Add(spdTop);
-            var mid = new TextBlock
+            bool measured = !speeding && value >= 0;
+            string text;
+            if (measured)
             {
-                Text = "Измеряю…",
-                FontSize = 15,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = Res("TextBrush"),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            Grid.SetRow(mid, 1);
-            spdRoot.Children.Add(mid);
-            var bot = new TextBlock
+                target = value;
+                text = StartOrContinueCountUp(value, ref last, ref start, ref current, ref anim);
+            }
+            else
             {
-                Text = "До 20 секунд",
-                FontSize = 10.5,
-                FontWeight = FontWeight.Medium,
-                Foreground = Res("DimBrush"),
-            };
-            Grid.SetRow(bot, 2);
-            spdRoot.Children.Add(bot);
+                last = anim = -1;
+                current = 0;
+                text = speeding ? "…" : "—";
+            }
+            return MetricColumn(label, text, "Мбит/с", measured, out block, icon, brush);
         }
-        else if (hasMeasured)
-        {
-            spdRoot.RowDefinitions = RowDefinitions.Parse("Auto,*");
-            Grid.SetRow(spdTop, 0);
-            spdRoot.Children.Add(spdTop);
-
-            var cols = new Grid
-            {
-                ColumnDefinitions = ColumnDefinitions.Parse("*,1,*"),
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 2, 0, 0),
-            };
-            var downCol = SpeedMetricCol("arrDownOpen", "AccBrush", s.Check.Down, ref _lastDownTarget, ref _downStartVal, ref _downCurrentVal, ref _downTargetVal, ref _downAnimStart, out _downValTb);
-            Grid.SetColumn(downCol, 0);
-            cols.Children.Add(downCol);
-
-            var sep = new Border { Width = 1, Height = 26, Background = Res("LineBrush"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0) };
-            Grid.SetColumn(sep, 1);
-            cols.Children.Add(sep);
-
-            var upCol = SpeedMetricCol("arrUpOpen", "UpBrush", s.Check.Up, ref _lastUpTarget, ref _upStartVal, ref _upCurrentVal, ref _upTargetVal, ref _upAnimStart, out _upValTb);
-            upCol.Margin = new Thickness(6, 0, 0, 0);
-            Grid.SetColumn(upCol, 2);
-            cols.Children.Add(upCol);
-
-            Grid.SetRow(cols, 1);
-            spdRoot.Children.Add(cols);
-        }
-        else
-        {
-            _lastDownTarget = -1; _lastUpTarget = -1;
-            _downAnimStart = -1; _upAnimStart = -1;
-            _downValTb = null; _upValTb = null;
-
-            spdRoot.RowDefinitions = RowDefinitions.Parse("Auto,*,Auto");
-            Grid.SetRow(spdTop, 0);
-            spdRoot.Children.Add(spdTop);
-
-            var cta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            cta.Children.Add(Icons.MakeDualArrows(16));
-            cta.Children.Add(new TextBlock
-            {
-                Text = "Измерить",
-                FontSize = 16,
-                FontWeight = FontWeight.SemiBold,
-                LetterSpacing = -0.3,
-                Foreground = Res("TextBrush"),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            Grid.SetRow(cta, 1);
-            spdRoot.Children.Add(cta);
-
-            var hint = new TextBlock
-            {
-                Text = "Загрузка и отдача",
-                FontSize = 10.5,
-                FontWeight = FontWeight.Medium,
-                Foreground = Res("DimBrush"),
-            };
-            Grid.SetRow(hint, 2);
-            spdRoot.Children.Add(hint);
-        }
-
-        SpeedTileBtn.Content = spdRoot;
-        var spdTip = $"Измерить загрузку и отдачу через {via}";
-        if (hasMeasured && !string.IsNullOrEmpty(s.Check.SpeedLine)) spdTip += "\n" + s.Check.SpeedLine;
-        ToolTip.SetTip(SpeedTileBtn, spdTip);
     }
 
-    Control SpeedMetricCol(string iconName, string brushKey, double value,
-        ref double lastTarget, ref double startVal, ref double currentVal, ref double targetVal, ref double animStart, out TextBlock? valTb)
+    Control MetricColumn(string label, string text, string unit, bool measured, out TextBlock? block,
+        string? icon = null, string brush = "MutedBrush")
     {
-        var sp = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-        top.Children.Add(Icons.Make(iconName, 11, 1.9, brushKey));
-        string text;
-        if (value >= 0)
+        var heading = new StackPanel
         {
-            targetVal = value;
-            text = StartOrContinueCountUp(value, ref lastTarget, ref startVal, ref currentVal, ref animStart);
-        }
-        else
-        {
-            lastTarget = -1;
-            animStart = -1;
-            currentVal = 0;
-            text = "—";
-        }
-        var tb = new TextBlock
-        {
-            Text = text,
-            FontSize = 16.5,
-            FontWeight = FontWeight.SemiBold,
-            LetterSpacing = -0.4,
-            FontFeatures = TnumFeatures,
-            Foreground = Res(value >= 0 ? "TextBrush" : "DimBrush"),
-            VerticalAlignment = VerticalAlignment.Center,
-            LineHeight = 18,
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 3,
         };
-        valTb = value >= 0 ? tb : null;
-        top.Children.Add(tb);
-        sp.Children.Add(top);
-        sp.Children.Add(new TextBlock
+        if (icon != null) heading.Children.Add(Icons.Make(icon, 11, 1.9, brush));
+        heading.Children.Add(new TextBlock
         {
-            Text = "Мбит/с",
-            FontSize = 10.5,
-            FontWeight = FontWeight.Medium,
-            Foreground = Res("DimBrush"),
-            Margin = new Thickness(14, 0, 0, 0),
+            Text = label, FontSize = 11, FontWeight = FontWeight.Medium, Foreground = Res("MutedBrush"),
         });
-        return sp;
+        var number = new TextBlock
+        {
+            Text = text, FontSize = 17, FontWeight = FontWeight.Medium, FontFeatures = TnumFeatures,
+            Foreground = Res(measured ? "TextBrush" : "MutedBrush"),
+        };
+        block = measured ? number : null;
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+        line.Children.Add(number);
+        if (measured)
+            line.Children.Add(new TextBlock
+            {
+                Text = unit, FontSize = 10.5, Foreground = Res("MutedBrush"),
+                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2),
+            });
+        var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4, Margin = new Thickness(4, 0) };
+        column.Children.Add(heading);
+        // Уменьшаем только длинные значения, не меняя ширину соседних колонок.
+        column.Children.Add(new Viewbox
+        {
+            Height = 24, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Center, Child = line,
+        });
+        return column;
     }
 
     void PositionThumb(Grid grid, Border thumb, int index, bool animate)
@@ -1498,69 +1320,15 @@ public partial class MainWindow : Window
                         rowGrid.Children.Add(connStack);
                     }
 
-                    bool old = srv.Age is > 30;
-                    string numText = srv.Ms is null ? "—" : srv.Ms < 0 ? "Нет" : srv.Ms.ToString()!;
-                    bool hasMs = srv.Ms is > 0;
-                    string dotBrushKey = srv.Ms is null ? "DimBrush"
-                        : srv.Ms < 0 ? "ErrBrush"
-                        : srv.Ms < 300 ? "AccBrush"
-                        : srv.Ms < 800 ? "WarnBrush" : "ErrBrush";
-                    string? dotGlowKey = srv.Ms is null ? null
-                        : srv.Ms < 0 ? "DotGlowErr"
-                        : srv.Ms < 300 ? "DotGlowAcc"
-                        : srv.Ms < 800 ? "DotGlowWarn" : "DotGlowErr";
-
-                    var pingNumStack = new StackPanel
+                    var pingBlock = new TextBlock
                     {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 2.5,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    };
-                    pingNumStack.Children.Add(new TextBlock
-                    {
-                        Text = numText,
-                        FontSize = hasMs ? 16 : 13,
-                        FontWeight = hasMs ? FontWeight.SemiBold : FontWeight.Medium,
-                        FontFeatures = TnumFeatures,
-                        Foreground = Res(isActive && hasMs ? "TextBrush" : hasMs ? "TextSoftBrush" : "MutedBrush"),
-                        VerticalAlignment = VerticalAlignment.Bottom,
-                        LineHeight = 18,
-                    });
-                    if (hasMs)
-                    {
-                        pingNumStack.Children.Add(new TextBlock
-                        {
-                            Text = "мс",
-                            FontSize = 10.5,
-                            FontWeight = FontWeight.Medium,
-                            Foreground = Res("DimBrush"),
-                            VerticalAlignment = VerticalAlignment.Bottom,
-                            Margin = new Thickness(0, 0, 0, 1.5),
-                        });
-                    }
-
-                    var pingDot = new Border
-                    {
-                        Width = 6,
-                        Height = 6,
-                        CornerRadius = new CornerRadius(3),
-                        Background = Res(dotBrushKey),
-                        Opacity = isActive || srv.Ms is null ? (srv.Ms is null ? 0.7 : 1.0) : 0.85,
-                        BoxShadow = isActive && dotGlowKey is not null ? ResShadow(dotGlowKey) : default,
-                        VerticalAlignment = VerticalAlignment.Center,
+                        Text = srv.Ms switch { null => "—", < 0 => "Нет", _ => $"{srv.Ms} мс" },
+                        FontSize = 13, FontWeight = FontWeight.Medium, FontFeatures = TnumFeatures,
+                        Foreground = Res("MutedBrush"), MinWidth = 74, TextAlignment = TextAlignment.Right,
+                        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                        Opacity = srv.Age is > 30 ? 0.75 : 1,
                     };
 
-                    var pingBlock = new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 7,
-                        MinWidth = 74,
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Opacity = old ? 0.55 : 1.0,
-                    };
-                    pingBlock.Children.Add(pingNumStack);
-                    pingBlock.Children.Add(pingDot);
                     ToolTip.SetTip(pingBlock, srv.Ms is null
                         ? "Задержку этого сервера ещё не проверяли"
                         : $"Последняя проверка сервера: {(srv.Age is < 1 ? "только что" : $"{srv.Age} мин назад")}");

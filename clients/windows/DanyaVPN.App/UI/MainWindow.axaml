@@ -157,13 +157,16 @@
                     </StackPanel>
                   </Border>
 
-                  <!-- Две умные плитки 38/62 (Задержка + Скорость) -->
-                  <Grid x:Name="SmartTilesRow" IsVisible="False" ColumnDefinitions="38*,8,62*" Margin="0,12,0,0">
-                    <Button x:Name="LatencyTileBtn" Grid.Column="0" Classes="smartTile" Height="74"
-                            Click="OnCheckClick" />
-                    <Button x:Name="SpeedTileBtn" Grid.Column="2" Classes="smartTile" Height="74"
-                            Click="OnSpeedClick" />
-                  </Grid>
+                  <Border x:Name="SmartTilesRow" IsVisible="False" Margin="0,12,0,0"
+                          Background="{DynamicResource TileBrush}" CornerRadius="14">
+                    <Grid ColumnDefinitions="28*,1,72*" Height="74">
+                      <Button x:Name="LatencyTileBtn" Classes="smartTile" Background="Transparent" VerticalAlignment="Stretch"
+                              CornerRadius="14,0,0,14" Click="OnCheckClick" />
+                      <Border Grid.Column="1" Margin="0,14" Background="{DynamicResource LineBrush}" />
+                      <Button x:Name="SpeedTileBtn" Grid.Column="2" Classes="smartTile" Background="Transparent" VerticalAlignment="Stretch"
+                              CornerRadius="0,14,14,0" Click="OnSpeedClick" />
+                    </Grid>
+                  </Border>
 
                   <StackPanel x:Name="LineRow" Orientation="Horizontal" Spacing="5"
                               HorizontalAlignment="Center" Margin="0,6,0,0" IsVisible="False" />
