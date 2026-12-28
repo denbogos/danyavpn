@@ -20,15 +20,15 @@
     </Canvas>
 
     <!-- Основной каркас окна -->
-    <Grid RowDefinitions="50,*">
+    <Grid x:Name="WindowStage" RowDefinitions="50,*" RenderTransformOrigin="0.5,0.5">
       <!-- Шапка окна (50px) -->
       <Border Grid.Row="0" x:Name="TopBar"
               BorderThickness="0"
               Background="Transparent">
-        <Grid ColumnDefinitions="*,Auto">
+        <Grid ColumnDefinitions="*,Auto" Background="Transparent">
           <!-- Логотип + название (вся левая часть тянет окно) -->
           <StackPanel Grid.Column="0" x:Name="TitleDragArea" Orientation="Horizontal" Spacing="10"
-                      Margin="22,0,0,0" VerticalAlignment="Center" Background="Transparent">
+                      Margin="22,0,0,0" VerticalAlignment="Stretch" Background="Transparent">
             <ContentControl x:Name="LogoHost" Width="24" Height="24" VerticalAlignment="Center" />
             <TextBlock Text="DanyaVPN" FontSize="20" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
@@ -88,18 +88,34 @@
                              Fill="{DynamicResource PwHaloBrush}"
                              HorizontalAlignment="Center" VerticalAlignment="Center"
                              Opacity="0" IsHitTestVisible="False"
+                             RenderTransformOrigin="0.5,0.5">
+                      <Ellipse.Transitions>
+                        <Transitions>
+                          <DoubleTransition Property="Opacity" Duration="0:0:0.35" Easing="CubicEaseOut" />
+                        </Transitions>
+                      </Ellipse.Transitions>
+                    </Ellipse>
+                    <Ellipse x:Name="PwWave1" Width="92" Height="92"
+                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Stroke="{DynamicResource AccBrush}"
+                             StrokeThickness="1.8" Opacity="0" IsVisible="False" IsHitTestVisible="False"
                              RenderTransformOrigin="0.5,0.5" />
-                    <Ellipse x:Name="PwWave1" Margin="8" Stroke="{DynamicResource AccBrush}"
+                    <Ellipse x:Name="PwWave2" Width="92" Height="92"
+                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                             Stroke="{DynamicResource AccBrush}"
                              StrokeThickness="1.5" Opacity="0" IsVisible="False" IsHitTestVisible="False"
                              RenderTransformOrigin="0.5,0.5" />
-                    <Ellipse x:Name="PwWave2" Margin="8" Stroke="{DynamicResource AccBrush}"
-                             StrokeThickness="1.5" Opacity="0" IsVisible="False" IsHitTestVisible="False"
-                             RenderTransformOrigin="0.5,0.5" />
-                    <Canvas x:Name="PwSpinner" Width="108" Height="108" IsVisible="False"
-                            IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
-                      <Path x:Name="PwSpinnerArc" Stroke="{DynamicResource AccBrush}" StrokeThickness="2"
-                            StrokeLineCap="Round" />
-                    </Canvas>
+                    <Viewbox x:Name="PwSpinner" Width="108" Height="108" IsVisible="False"
+                             IsHitTestVisible="False" Stretch="Uniform"
+                             HorizontalAlignment="Center" VerticalAlignment="Center"
+                             RenderTransformOrigin="0,0">
+                      <Canvas Width="108" Height="108">
+                        <Ellipse Width="102" Height="102" Canvas.Left="3" Canvas.Top="3"
+                                 Stroke="{DynamicResource LineBrush}" StrokeThickness="1.8" />
+                        <Path x:Name="PwSpinnerArc" Stroke="{DynamicResource AccBrush}" StrokeThickness="2.3"
+                              StrokeLineCap="Round" />
+                      </Canvas>
+                    </Viewbox>
                     <Border x:Name="PwBtnShadow" Width="92" Height="92" CornerRadius="46"
                             HorizontalAlignment="Center" VerticalAlignment="Center"
                             BoxShadow="{DynamicResource PwShadow}">
@@ -158,14 +174,19 @@
                   </Border>
 
                   <Border x:Name="SmartTilesRow" IsVisible="False" Margin="0,12,0,0"
-                          Background="{DynamicResource TileBrush}" CornerRadius="14">
-                    <Grid ColumnDefinitions="28*,1,72*" Height="74">
-                      <Button x:Name="LatencyTileBtn" Classes="smartTile" Background="Transparent" VerticalAlignment="Stretch"
-                              CornerRadius="14,0,0,14" Click="OnCheckClick" />
-                      <Border Grid.Column="1" Margin="0,14" Background="{DynamicResource LineBrush}" />
-                      <Button x:Name="SpeedTileBtn" Grid.Column="2" Classes="smartTile" Background="Transparent" VerticalAlignment="Stretch"
-                              CornerRadius="0,14,14,0" Click="OnSpeedClick" />
-                    </Grid>
+                          Background="{DynamicResource TileBrush}" CornerRadius="14" ClipToBounds="True">
+                    <Panel>
+                      <Grid ColumnDefinitions="28*,1,72*" Height="74">
+                        <Button x:Name="LatencyTileBtn" Classes="smartTile" Background="Transparent" VerticalAlignment="Stretch"
+                                CornerRadius="14,0,0,14" Click="OnCheckClick" />
+                        <Border Grid.Column="1" Margin="0,14" Background="{DynamicResource LineBrush}" />
+                        <Button x:Name="SpeedTileBtn" Grid.Column="2" Classes="smartTile" Background="Transparent" VerticalAlignment="Stretch"
+                                CornerRadius="0,14,14,0" Click="OnSpeedClick" />
+                      </Grid>
+                      <Border x:Name="SpeedShimmer" Width="150" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                              Background="{DynamicResource ShimmerBrush}" Opacity="0" IsVisible="False"
+                              IsHitTestVisible="False" />
+                    </Panel>
                   </Border>
 
                   <StackPanel x:Name="LineRow" Orientation="Horizontal" Spacing="5"
@@ -206,11 +227,12 @@
                       <Border x:Name="ModeThumb" Grid.Column="0" CornerRadius="11"
                               Background="{DynamicResource SegActiveBgBrush}"
                               BoxShadow="{DynamicResource SegActiveShadow}"
-                              BorderThickness="0"
+                              BorderBrush="{DynamicResource SegActiveBorderBrush}"
+                              BorderThickness="1"
                               IsHitTestVisible="False" RenderTransform="translateX(0px)">
                         <Border.Transitions>
                           <Transitions>
-                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.24" Easing="CubicEaseOut" />
+                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.26" Easing="CubicEaseOut" />
                           </Transitions>
                         </Border.Transitions>
                       </Border>
@@ -533,11 +555,12 @@
                       <Border x:Name="ThemeThumb" Grid.Column="0" CornerRadius="11"
                               Background="{DynamicResource SegActiveBgBrush}"
                               BoxShadow="{DynamicResource SegActiveShadow}"
-                              BorderThickness="0"
+                              BorderBrush="{DynamicResource SegActiveBorderBrush}"
+                              BorderThickness="1"
                               IsHitTestVisible="False" RenderTransform="translateX(0px)">
                         <Border.Transitions>
                           <Transitions>
-                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.24" Easing="CubicEaseOut" />
+                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.26" Easing="CubicEaseOut" />
                           </Transitions>
                         </Border.Transitions>
                       </Border>

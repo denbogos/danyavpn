@@ -80,6 +80,9 @@
         </Transitions>
       </Setter>
     </Style>
+    <Style Selector="Button.pwBtn:pointerover">
+      <Setter Property="RenderTransform" Value="scale(1.03)" />
+    </Style>
     <Style Selector="Button.pwBtn:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{TemplateBinding Background}" />
       <Setter Property="BorderBrush" Value="{TemplateBinding BorderBrush}" />
@@ -168,7 +171,7 @@
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="CornerRadius" Value="13" />
       <Setter Property="MinHeight" Value="58" />
-      <Setter Property="Padding" Value="12,8,14,8" />
+      <Setter Property="Padding" Value="14,8,14,8" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="Cursor" Value="Hand" />
@@ -181,21 +184,21 @@
       </Setter>
     </Style>
     <Style Selector="Button.srvRow:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource TileBrush}" />
+      <Setter Property="Background" Value="{DynamicResource RowHoverBrush}" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="Button.srvRow:pressed">
-      <Setter Property="RenderTransform" Value="scale(0.988)" />
+      <Setter Property="RenderTransform" Value="scale(0.99)" />
     </Style>
     <Style Selector="Button.srvRow.focus /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
     </Style>
     <Style Selector="Button.srvRow.sel">
-      <Setter Property="Background" Value="{DynamicResource AccTintBgBrush}" />
+      <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="Button.srvRow.sel:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource AccTintBgBrush}" />
+      <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
 
@@ -298,17 +301,45 @@
     <Style Selector="Button.groupHeaderBtn">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="12" />
-      <Setter Property="Padding" Value="8,7,6,8" />
+      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="Padding" Value="10,8,6,9" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.groupHeaderBtn:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Background" Value="{DynamicResource RowHoverBrush}" />
     </Style>
     <Style Selector="Button.groupHeaderBtn:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.hdrIconBtn">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="10" />
       <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+      <Setter Property="RenderTransform" Value="scale(1)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button.hdrIconBtn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="Button.hdrIconBtn:pressed">
+      <Setter Property="RenderTransform" Value="scale(0.92)" />
+    </Style>
+    <Style Selector="Button.hdrIconBtn:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
     </Style>
 
     <Style Selector="Border.hdrPillGroup">
@@ -383,7 +414,7 @@
       </Setter>
     </Style>
     <Style Selector="Button.smartTile:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource TileHoverBrush}" />
+      <Setter Property="Background" Value="{DynamicResource RowHoverBrush}" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="Button.smartTile:pressed">

@@ -170,13 +170,15 @@ public sealed class TrayApp : IDisposable
     void StartTestControl()
     {
         var file = Path.Combine(AppSettings.Dir, "testcmd.txt");
+        var logFile = Path.Combine(AppSettings.Dir, "testcmd.log");
+        void LogError(string msg) { try { File.AppendAllText(logFile, $"{DateTime.Now:HH:mm:ss.fff} {msg}{Environment.NewLine}"); } catch { } }
         _testTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         bool busy = false;
         _testTimer.Tick += async (_, _) =>
         {
             if (busy || !File.Exists(file)) return;
             string[] lines;
-            try { lines = File.ReadAllLines(file); File.Delete(file); } catch { return; }
+            try { lines = File.ReadAllLines(file); File.Delete(file); } catch (Exception ex) { LogError("Read error: " + ex); return; }
             busy = true;
             try
             {
@@ -190,6 +192,77 @@ public sealed class TrayApp : IDisposable
                         var m = JsonNode.Parse(l[4..])!.AsObject();
                         Command(m["cmd"]!.GetValue<string>(), m);
                     }
+                    else if (l.StartsWith("openmenu ")) _window.OpenGroupMenuForTest(l[9..].Trim());
+                    else if (l.StartsWith("preview "))
+                    {
+                        var p = JsonNode.Parse(l[8..])!.AsObject();
+                        var baseState = StateForUi();
+                        bool? dark = p["dark"]?.GetValue<bool>();
+                        string? vpnState = p["state"]?.GetValue<string>();
+                        bool? speeding = p["speeding"]?.GetValue<bool>();
+                        long? latMs = p["latMs"]?.GetValue<long>();
+                        double? down = p["down"]?.GetValue<double>();
+                        double? up = p["up"]?.GetValue<double>();
+                        string? healthTitle = p["healthTitle"]?.GetValue<string>();
+                        string? healthState = p["healthState"]?.GetValue<string>();
+                        string? selectedId = p["selectedLink"]?.GetValue<string>();
+                        string? expandGroup = p["expandGroup"]?.GetValue<string>();
+                        bool? collapseOwn = p["collapseOwn"]?.GetValue<bool>();
+                        string? mode = p["mode"]?.GetValue<string>();
+                        string? uptime = p["uptime"]?.GetValue<string>();
+                        string? rx = p["rx"]?.GetValue<string>();
+                        string? tx = p["tx"]?.GetValue<string>();
+
+                        var groups = baseState.Groups.Select(g =>
+                        {
+                            bool collapsed = g.Id == "own"
+                                ? (collapseOwn ?? g.Collapsed)
+                                : (expandGroup is not null ? g.Id != expandGroup : g.Collapsed);
+                            var all = g.All.Select(srv =>
+                            {
+                                bool isSel = selectedId is not null ? srv.Link == selectedId : srv.Sel;
+                                bool isConn = (vpnState ?? baseState.State) == "On" && isSel;
+                                return srv with { Sel = isSel, Connected = isConn };
+                            }).ToList();
+                            return g with { Collapsed = collapsed, All = all };
+                        }).ToList();
+
+                        var nextState = baseState with
+                        {
+                            Dark = dark ?? baseState.Dark,
+                            State = vpnState ?? baseState.State,
+                            Test = false,
+                            Uptime = uptime ?? (vpnState == "On" ? "1:06:09" : baseState.Uptime),
+                            Rx = rx ?? (vpnState == "On" ? "3,1 ГБ" : baseState.Rx),
+                            Tx = tx ?? (vpnState == "On" ? "129 МБ" : baseState.Tx),
+                            Mode = mode ?? baseState.Mode,
+                            Groups = groups,
+                            Health = baseState.Health with
+                            {
+                                Title = healthTitle ?? (vpnState == "On" ? "Трафик через VPN идёт" : baseState.Health.Title),
+                                State = healthState ?? (vpnState == "On" ? "Ok" : baseState.Health.State),
+                            },
+                            Check = baseState.Check with
+                            {
+                                Ms = latMs ?? baseState.Check.Ms,
+                                Down = down ?? baseState.Check.Down,
+                                Up = up ?? baseState.Check.Up,
+                                Speeding = speeding ?? baseState.Check.Speeding,
+                            },
+                        };
+                        var activeSrv = groups.SelectMany(g => g.All).FirstOrDefault(x => x.Sel || x.Connected);
+                        if (activeSrv is not null)
+                        {
+                            nextState = nextState with
+                            {
+                                Server = activeSrv.FullName,
+                                ServerFlag = activeSrv.Flag,
+                                ServerLabel = activeSrv.Name,
+                                Current = new UiCurrentServer(activeSrv.Flag, activeSrv.Name, activeSrv.Desc),
+                            };
+                        }
+                        _window.Push(nextState);
+                    }
                     else if (l.StartsWith("wait ")) await Task.Delay(int.Parse(l[5..].Trim()));
                     else if (l.StartsWith("size "))
                     {
@@ -199,7 +272,7 @@ public sealed class TrayApp : IDisposable
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { LogError("ERROR: " + ex); }
             finally { busy = false; }
         };
         _testTimer.Start();

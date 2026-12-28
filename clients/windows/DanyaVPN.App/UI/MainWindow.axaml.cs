@@ -1,7 +1,10 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
@@ -13,6 +16,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.Transformation;
 using Avalonia.Threading;
+using Microsoft.Win32;
 
 namespace DanyaVPN.UI;
 
@@ -21,10 +25,21 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SystemParametersInfo(uint uiAction, uint uiParam, out bool pvParam, uint fWinIni);
+
+    const int WM_NCLBUTTONDOWN = 0x00A1;
+    const int HTCAPTION = 0x0002;
+    const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
+
+    static readonly SplineEasing SmoothEase = new(0.22, 1.0, 0.36, 1.0);
+    static readonly CubicEaseOut FastEase = new();
 
     readonly TrayApp _app;
     readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly DispatcherTimer _animTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    readonly DispatcherTimer _animTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(4) };
 
     UiState? _state;
@@ -36,13 +51,24 @@ public partial class MainWindow : Window
     bool _proxyNoteOpen;
     bool _initialShotTaken;
     double _animPhase;
+    bool _animationsEnabled = true;
+    string? _prevVpnState;
+    string? _lastSelectedLink;
 
-    // Спиннер кнопки обновлений и дыхание ореола
+    bool CanAnimate => _animationsEnabled && IsVisible && WindowState != WindowState.Minimized;
+
+    // Спиннеры, однократная волна подключения и блик скорости
     RotateTransform? _updSpinTransform;
     RotateTransform? _pwSpinTransform;
     ScaleTransform? _haloScale;
     ScaleTransform? _wave1Scale;
-    ScaleTransform? _wave2Scale;
+    TranslateTransform? _shimmerTransform;
+    bool _rippleActive;
+    double _rippleStart = -1;
+    const double RippleDurationSec = 0.75;
+    bool _shimmerActive;
+    double _shimmerStart = -1;
+    const double ShimmerDurationSec = 1.35;
 
     // Стабильные кнопки сегментов (чтобы работали скользящие пилюли)
     readonly List<(string Key, Button Btn)> _modeBtns = [];
@@ -52,24 +78,68 @@ public partial class MainWindow : Window
     bool _modeThumbPlaced;
     bool _themeThumbPlaced;
 
-    // Count-up анимация цифр в плитках «Задержка / Скорость»
+    // Постоянная карточка «Задержка / Входящая / Исходящая» (дизайн Codex) + Count-up
     long _lastLatTarget = -1;
     double _latStartVal, _latCurrentVal, _latTargetVal;
     double _latAnimStart = -1;
     TextBlock? _latValTb;
+    TextBlock? _latUnitTb;
 
     double _lastDownTarget = -1;
     double _downStartVal, _downCurrentVal, _downTargetVal;
     double _downAnimStart = -1;
     TextBlock? _downValTb;
+    TextBlock? _downUnitTb;
 
     double _lastUpTarget = -1;
     double _upStartVal, _upCurrentVal, _upTargetVal;
     double _upAnimStart = -1;
     TextBlock? _upValTb;
+    TextBlock? _upUnitTb;
 
     bool _countUpActive;
     const double CountUpDurationSec = 0.45;
+
+    // Кэшированные группы и строки серверов для инкрементального обновления без пересоздания
+    sealed class ServerRowView
+    {
+        public required Button Btn { get; init; }
+        public required FlagBadge Flag { get; init; }
+        public required TextBlock NameTb { get; init; }
+        public required TextBlock DescTb { get; init; }
+        public required StackPanel ConnPanel { get; init; }
+        public required TextBlock PingTb { get; init; }
+        public required UiServer LatestServer { get; set; }
+        public required UiGroup LatestGroup { get; set; }
+        public int FlatIdx { get; set; }
+        public int FlagPopGen { get; set; }
+    }
+
+    sealed class GroupView
+    {
+        public required Border Card { get; init; }
+        public required TextBlock TitleTb { get; init; }
+        public required TextBlock CountTb { get; init; }
+        public required TextBlock MetaTb { get; init; }
+        public required Button DotsBtn { get; init; }
+        public required Button ChevBtn { get; init; }
+        public required Control ChevIcon { get; init; }
+        public required Border BodyClip { get; init; }
+        public required StackPanel BodyInner { get; init; }
+        public required Border ActiveGlider { get; init; }
+        public required StackPanel RowsPanel { get; init; }
+        public Dictionary<string, ServerRowView> Rows { get; } = new(StringComparer.Ordinal);
+        public bool IsOpen { get; set; }
+        public bool WasPinging { get; set; }
+        public int AnimGen { get; set; }
+        public bool GliderPlaced { get; set; }
+        public bool GliderPendingLayout { get; set; }
+        public required UiGroup LatestGroup { get; set; }
+    }
+
+    readonly Dictionary<string, GroupView> _groupViews = new(StringComparer.Ordinal);
+    Control? _emptyStateControl;
+    bool? _emptyStateIsSearch;
 
     // Счётчики поколений для плавного скрытия диалогов и тоста
     int _overlayGen;
@@ -131,12 +201,15 @@ public partial class MainWindow : Window
         TrafficText.FontFeatures = TnumFeatures;
         DnsPillText.FontFeatures = TnumFeatures;
 
+        RefreshSystemAnimationPreference();
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+
         TrySetWindowIcon();
         SetupStaticIcons();
         SetupAnimations();
+        SetupSmartTiles();
 
         TopBar.PointerPressed += OnTopBarPointerPressed;
-        TitleDragArea.PointerPressed += OnTopBarPointerPressed;
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
 
         _tickTimer.Tick += (_, _) => PushTick(_app.TickForUi());
@@ -149,13 +222,28 @@ public partial class MainWindow : Window
 
         ModesGrid.SizeChanged += (_, _) => PositionThumb(ModesGrid, ModeThumb, _activeModeIdx, animate: false);
         ThemeGrid.SizeChanged += (_, _) => PositionThumb(ThemeGrid, ThemeThumb, _activeThemeIdx, animate: false);
+        ModeThumb.Transitions = [new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(260), Easing = SmoothEase }];
+        ThemeThumb.Transitions = [new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(260), Easing = SmoothEase }];
 
+        WindowState prevWindowState = WindowState;
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty)
             {
                 UpdateZoomIcon();
                 RootPanel.Margin = WindowState == WindowState.Maximized ? OffScreenMargin : new Thickness(0);
+                if (WindowState == WindowState.Minimized)
+                {
+                    _tickTimer.Stop();
+                    StopDecorativeAnimations();
+                }
+                else if (prevWindowState == WindowState.Minimized && IsVisible)
+                {
+                    _tickTimer.Start();
+                    UpdateAnimTimer();
+                    PlayWindowEntrance();
+                }
+                prevWindowState = WindowState;
             }
             else if (e.Property == BoundsProperty)
             {
@@ -166,14 +254,15 @@ public partial class MainWindow : Window
                 if (IsVisible)
                 {
                     _tickTimer.Start();
-                    UpdateAnimTimer();
                     Push(_app.StateForUi());
+                    UpdateAnimTimer();
+                    PlayWindowEntrance();
                     _app.OnWindowShown();
                 }
                 else
                 {
                     _tickTimer.Stop();
-                    _animTimer.Stop();
+                    StopDecorativeAnimations();
                 }
             }
         };
@@ -183,12 +272,69 @@ public partial class MainWindow : Window
             ApplyTheme();
             UpdateZoomIcon();
             Push(_app.StateForUi());
+            PlayWindowEntrance();
             if (!_initialShotTaken && !string.IsNullOrEmpty(ShotPath))
             {
                 _initialShotTaken = true;
                 await Shot(ShotPath);
             }
         };
+    }
+
+    void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle)
+            Dispatcher.UIThread.Post(RefreshSystemAnimationPreference);
+    }
+
+    void RefreshSystemAnimationPreference()
+    {
+        try
+        {
+            _animationsEnabled = !SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, out var enabled, 0) || enabled;
+        }
+        catch
+        {
+            _animationsEnabled = true;
+        }
+        if (!_animationsEnabled)
+            StopDecorativeAnimations();
+        UpdateAnimTimer();
+    }
+
+    void StopDecorativeAnimations()
+    {
+        _animTimer.Stop();
+        _rippleActive = false;
+        _rippleStart = -1;
+        PwWave1.Opacity = 0;
+        PwWave1.IsVisible = false;
+        SpeedShimmer.Opacity = 0;
+        SpeedShimmer.IsVisible = false;
+    }
+
+    void PlayWindowEntrance()
+    {
+        if (!CanAnimate)
+        {
+            WindowStage.Transitions = null;
+            WindowStage.Opacity = 1;
+            WindowStage.RenderTransform = TransformOperations.Parse("scale(1)");
+            return;
+        }
+        WindowStage.Transitions = null;
+        WindowStage.Opacity = 0;
+        WindowStage.RenderTransform = TransformOperations.Parse("scale(0.98)");
+        Dispatcher.UIThread.Post(() =>
+        {
+            WindowStage.Transitions =
+            [
+                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = FastEase },
+                new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(260), Easing = SmoothEase },
+            ];
+            WindowStage.Opacity = 1;
+            WindowStage.RenderTransform = TransformOperations.Parse("scale(1)");
+        }, DispatcherPriority.Render);
     }
 
     void TrySetWindowIcon()
@@ -241,11 +387,12 @@ public partial class MainWindow : Window
         PwHalo.RenderTransform = _haloScale;
 
         _wave1Scale = new ScaleTransform(1, 1);
-        _wave2Scale = new ScaleTransform(1, 1);
         PwWave1.RenderTransform = _wave1Scale;
-        PwWave2.RenderTransform = _wave2Scale;
 
-        _pwSpinTransform = new RotateTransform(0);
+        _shimmerTransform = new TranslateTransform(-160, 0);
+        SpeedShimmer.RenderTransform = _shimmerTransform;
+
+        _pwSpinTransform = new RotateTransform(0, 54, 54);
         PwSpinner.RenderTransform = _pwSpinTransform;
         PwSpinnerArc.Data = Geometry.Parse("M 54 3 A 51 51 0 0 1 105 54");
     }
@@ -259,32 +406,56 @@ public partial class MainWindow : Window
 
     void UpdateAnimTimer()
     {
-        bool need = IsVisible && ((_state is { } s && (s.State == "On" || s.State == "Connecting" || s.Updates.Busy)) || _countUpActive);
+        bool need = CanAnimate && (
+            (_state is { } s && (s.State == "Connecting" || s.Updates.Busy))
+            || _countUpActive || _rippleActive || _shimmerActive);
         if (need && !_animTimer.IsEnabled) _animTimer.Start();
         else if (!need && _animTimer.IsEnabled) _animTimer.Stop();
     }
 
     void OnAnimTick(object? sender, EventArgs e)
     {
-        _animPhase = (_animPhase + 0.033) % 10000.0;
-        if (_state is null) return;
-
-        if (_state.State == "On" && _haloScale is not null)
+        _animPhase = (_animPhase + 0.016) % 10000.0;
+        if (_state is null || !CanAnimate)
         {
-            double breathe = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * ((_animPhase % 4.5) / 4.5));
-            double scale = 1.0 + 0.13 * breathe;
-            _haloScale.ScaleX = scale;
-            _haloScale.ScaleY = scale;
-            PwHalo.Opacity = 0.42 + 0.48 * breathe;
-        }
-        else
-        {
-            PwHalo.Opacity = 0;
-            if (_haloScale is not null) { _haloScale.ScaleX = 1; _haloScale.ScaleY = 1; }
+            StopDecorativeAnimations();
+            return;
         }
 
-        PwWave1.Opacity = 0;
-        PwWave2.Opacity = 0;
+        if (_rippleActive && _wave1Scale is not null)
+        {
+            double elapsed = _animPhase - _rippleStart;
+            if (elapsed < 0) elapsed = 0;
+            double t = Math.Clamp(elapsed / RippleDurationSec, 0, 1);
+            double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+            double sc = 1.0 + 0.58 * eased;
+            _wave1Scale.ScaleX = sc;
+            _wave1Scale.ScaleY = sc;
+            PwWave1.Opacity = 0.68 * (1.0 - t);
+            if (t >= 1.0)
+            {
+                _rippleActive = false;
+                _rippleStart = -1;
+                PwWave1.Opacity = 0;
+                PwWave1.IsVisible = false;
+            }
+        }
+
+        if (_shimmerActive && _shimmerTransform is not null)
+        {
+            double w = SmartTilesRow.Bounds.Width > 0 ? SmartTilesRow.Bounds.Width : 300;
+            double elapsed = _animPhase - _shimmerStart;
+            if (elapsed < 0) elapsed = 0;
+            double t = (elapsed % ShimmerDurationSec) / ShimmerDurationSec;
+            double eased = 1.0 - Math.Pow(1.0 - t, 2.2);
+            _shimmerTransform.X = -150 + (w + 190) * eased;
+            SpeedShimmer.Opacity = Math.Sin(Math.PI * t);
+        }
+        else if (SpeedShimmer.IsVisible)
+        {
+            SpeedShimmer.Opacity = 0;
+            SpeedShimmer.IsVisible = false;
+        }
 
         if (_state.State == "Connecting" && _pwSpinTransform is not null)
             _pwSpinTransform.Angle = (_animPhase * 380) % 360;
@@ -299,8 +470,9 @@ public partial class MainWindow : Window
             anyRunning |= StepCountUp(ref _downAnimStart, _downStartVal, _downTargetVal, ref _downCurrentVal, _downValTb);
             anyRunning |= StepCountUp(ref _upAnimStart, _upStartVal, _upTargetVal, ref _upCurrentVal, _upValTb);
             _countUpActive = anyRunning;
-            if (!_countUpActive) UpdateAnimTimer();
         }
+
+        UpdateAnimTimer();
     }
 
     bool StepCountUp(ref double startTime, double startVal, double targetVal, ref double currentVal, TextBlock? tb)
@@ -325,12 +497,27 @@ public partial class MainWindow : Window
     void OnTopBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        StyledElement? cur = e.Source as StyledElement;
+        while (cur is not null && cur != TopBar)
+        {
+            if (cur is Button) return;
+            cur = cur.Parent;
+        }
+        e.Handled = true;
         if (e.ClickCount == 2)
         {
             WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
             return;
         }
-        BeginMoveDrag(e);
+        if (TryGetPlatformHandle()?.Handle is { } hwnd && hwnd != IntPtr.Zero)
+        {
+            ReleaseCapture();
+            SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+        }
+        else
+        {
+            BeginMoveDrag(e);
+        }
     }
 
     // ==================== Публичные методы для TrayApp ====================
@@ -505,9 +692,27 @@ public partial class MainWindow : Window
         ? bs
         : default;
 
+    static string FormatOwnDisplayName(string name)
+    {
+        var s = (name ?? "").Trim();
+        if (s.StartsWith("DanyaVPN", StringComparison.OrdinalIgnoreCase))
+        {
+            s = s["DanyaVPN".Length..].TrimStart(' ', '·', '•', '-', '—', '–', ':', '|');
+        }
+        s = Regex.Replace(s, @"\s*\(резерв\)\s*$", " · резерв", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\s{2,}", " ").Trim();
+        return s.Length > 0 ? s : (name ?? "").Trim();
+    }
+
+    static string DisplayServerName(string groupId, string name) =>
+        groupId == "own" || (name ?? "").TrimStart().StartsWith("DanyaVPN", StringComparison.OrdinalIgnoreCase)
+            ? FormatOwnDisplayName(name ?? "")
+            : (name ?? "");
+
     void RenderLive(UiState s)
     {
         bool on = s.State == "On", wait = s.State == "Connecting";
+        var displayLabel = DisplayServerName(s.Groups.Any(g => g.Id == "own" && g.All.Any(x => x.Connected || x.Sel)) ? "own" : "", s.ServerLabel);
         SubRow.Children.Clear();
         if (on)
         {
@@ -515,7 +720,7 @@ public partial class MainWindow : Window
                 SubRow.Children.Add(new FlagBadge(s.ServerFlag, 15, 10.5));
             SubRow.Children.Add(new TextBlock
             {
-                Text = $"{s.ServerLabel} · в сети {s.Uptime}",
+                Text = string.IsNullOrEmpty(s.Uptime) ? displayLabel : $"{displayLabel} · в сети {s.Uptime}",
                 FontSize = 12,
                 Foreground = Res("MutedBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -530,7 +735,7 @@ public partial class MainWindow : Window
                 SubRow.Children.Add(new FlagBadge(s.ServerFlag, 15, 10.5));
             SubRow.Children.Add(new TextBlock
             {
-                Text = customMsg ? s.Message : s.ServerLabel,
+                Text = customMsg ? s.Message : displayLabel,
                 FontSize = 12,
                 Foreground = Res("MutedBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -589,7 +794,7 @@ public partial class MainWindow : Window
             Sub2Row.IsVisible = true;
             Sub2Row.Children.Add(new TextBlock { Text = "Выбран:", FontSize = 12.5, Foreground = Res("MutedBrush"), VerticalAlignment = VerticalAlignment.Center });
             Sub2Row.Children.Add(new FlagBadge(c.Flag, 16, 11));
-            Sub2Row.Children.Add(new TextBlock { Text = c.Name, FontSize = 12.5, FontWeight = FontWeight.SemiBold, Foreground = Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center });
+            Sub2Row.Children.Add(new TextBlock { Text = DisplayServerName("", c.Name), FontSize = 12.5, FontWeight = FontWeight.SemiBold, Foreground = Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center });
         }
         else
         {
@@ -623,17 +828,44 @@ public partial class MainWindow : Window
         PwBtn.CornerRadius = pwRadius;
         PwSpinner.Width = PwWrap.Width;
         PwSpinner.Height = PwWrap.Height;
+        if (_pwSpinTransform is not null)
+        {
+            _pwSpinTransform.CenterX = PwSpinner.Width / 2.0;
+            _pwSpinTransform.CenterY = PwSpinner.Height / 2.0;
+        }
         PwSpinner.IsVisible = wait;
         PwHalo.Width = proxyMode ? 80 : 96;
         PwHalo.Height = proxyMode ? 80 : 96;
-        if (!on)
+        if (on)
+        {
+            PwHalo.Opacity = 0.72;
+            if (_prevVpnState is "Connecting" or "Off" or "Error" && CanAnimate)
+            {
+                _rippleActive = true;
+                _rippleStart = _animPhase;
+                if (_wave1Scale is not null) { _wave1Scale.ScaleX = 1; _wave1Scale.ScaleY = 1; }
+                PwWave1.Width = pwSize;
+                PwWave1.Height = pwSize;
+                PwWave1.Opacity = 0.68;
+                PwWave1.IsVisible = true;
+            }
+        }
+        else
         {
             PwHalo.Opacity = 0;
             if (_haloScale is not null) { _haloScale.ScaleX = 1; _haloScale.ScaleY = 1; }
+            _rippleActive = false;
+            _rippleStart = -1;
             PwWave1.Opacity = 0;
+            PwWave1.IsVisible = false;
             PwWave2.Opacity = 0;
+            PwWave2.IsVisible = false;
+            _shimmerActive = false;
+            SpeedShimmer.Opacity = 0;
+            SpeedShimmer.IsVisible = false;
             ResetCountUp();
         }
+        _prevVpnState = s.State;
 
         PwBtn.Background = Res(on ? "PwOnBrush" : wait ? "PwWaitBrush" : "PwOffBrush");
         PwBtn.BorderBrush = Res(on ? "PwOnBorderBrush" : "PwOffBorderBrush");
@@ -772,14 +1004,18 @@ public partial class MainWindow : Window
         _latCurrentVal = 0;
         _downCurrentVal = 0;
         _upCurrentVal = 0;
-        _latValTb = null;
-        _downValTb = null;
-        _upValTb = null;
         _countUpActive = false;
     }
 
     string StartOrContinueCountUp(double newTarget, ref double lastTarget, ref double startVal, ref double currentVal, ref double animStart)
     {
+        if (!_animationsEnabled)
+        {
+            lastTarget = newTarget;
+            currentVal = newTarget;
+            animStart = -1;
+            return Math.Round(newTarget).ToString(CultureInfo.InvariantCulture);
+        }
         if (Math.Abs(newTarget - lastTarget) > 0.01)
         {
             startVal = lastTarget >= 0 ? currentVal : 0;
@@ -792,66 +1028,24 @@ public partial class MainWindow : Window
         return Math.Round(animStart >= 0 ? currentVal : newTarget).ToString(CultureInfo.InvariantCulture);
     }
 
-    void RenderSmartTiles(UiState s)
+    void SetupSmartTiles()
     {
-        var via = s.Test ? "прокси" : "VPN";
-        bool checking = s.Health.State == "Checking";
-        bool speeding = s.Check.Speeding;
+        LatencyTileBtn.Content = BuildMetricColumn("Задержка", out _latValTb, out _latUnitTb, "мс");
 
-        string latText;
-        if (s.Check.Ms > 0)
-        {
-            double lastLat = _lastLatTarget;
-            _latTargetVal = s.Check.Ms;
-            latText = StartOrContinueCountUp(s.Check.Ms, ref lastLat, ref _latStartVal, ref _latCurrentVal, ref _latAnimStart);
-            _lastLatTarget = (long)lastLat;
-        }
-        else
-        {
-            _lastLatTarget = -1;
-            _latAnimStart = -1;
-            _latCurrentVal = 0;
-            latText = checking ? "…" : "—";
-        }
-        LatencyTileBtn.Content = MetricColumn("Задержка", latText, "мс", s.Check.Ms > 0, out _latValTb);
-        ToolTip.SetTip(LatencyTileBtn, $"Задержка через {via}\nНажмите для повторного замера");
-
-        SpeedTileBtn.IsEnabled = !speeding;
         var speeds = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,1,*") };
-        var down = SpeedColumn("Входящая", "arrDownOpen", "AccBrush", s.Check.Down,
-            ref _lastDownTarget, ref _downStartVal, ref _downCurrentVal, ref _downTargetVal, ref _downAnimStart, out _downValTb);
-        var up = SpeedColumn("Исходящая", "arrUpOpen", "UpBrush", s.Check.Up,
-            ref _lastUpTarget, ref _upStartVal, ref _upCurrentVal, ref _upTargetVal, ref _upAnimStart, out _upValTb);
-        var divider = new Border { Background = Res("LineBrush"), Margin = new Thickness(0, 14) };
+        var downCol = BuildMetricColumn("Входящая", out _downValTb, out _downUnitTb, "Мбит/с", "arrDownOpen", "AccBrush");
+        var divider = new Border { Margin = new Thickness(0, 14) };
+        divider.Bind(Border.BackgroundProperty, divider.GetResourceObservable("LineBrush"));
+        var upCol = BuildMetricColumn("Исходящая", out _upValTb, out _upUnitTb, "Мбит/с", "arrUpOpen", "UpBrush");
         Grid.SetColumn(divider, 1);
-        Grid.SetColumn(up, 2);
-        speeds.Children.Add(down);
+        Grid.SetColumn(upCol, 2);
+        speeds.Children.Add(downCol);
         speeds.Children.Add(divider);
-        speeds.Children.Add(up);
+        speeds.Children.Add(upCol);
         SpeedTileBtn.Content = speeds;
-        ToolTip.SetTip(SpeedTileBtn, $"Измерить загрузку и отдачу через {via}");
-
-        Control SpeedColumn(string label, string icon, string brush, double value,
-            ref double last, ref double start, ref double current, ref double target, ref double anim, out TextBlock? block)
-        {
-            bool measured = !speeding && value >= 0;
-            string text;
-            if (measured)
-            {
-                target = value;
-                text = StartOrContinueCountUp(value, ref last, ref start, ref current, ref anim);
-            }
-            else
-            {
-                last = anim = -1;
-                current = 0;
-                text = speeding ? "…" : "—";
-            }
-            return MetricColumn(label, text, "Мбит/с", measured, out block, icon, brush);
-        }
     }
 
-    Control MetricColumn(string label, string text, string unit, bool measured, out TextBlock? block,
+    Control BuildMetricColumn(string label, out TextBlock valueTb, out TextBlock unitTb, string unit,
         string? icon = null, string brush = "MutedBrush")
     {
         var heading = new StackPanel
@@ -859,24 +1053,30 @@ public partial class MainWindow : Window
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 3,
         };
         if (icon != null) heading.Children.Add(Icons.Make(icon, 11, 1.9, brush));
-        heading.Children.Add(new TextBlock
+        var labelTb = new TextBlock
         {
-            Text = label, FontSize = 11, FontWeight = FontWeight.Medium, Foreground = Res("MutedBrush"),
-        });
-        var number = new TextBlock
-        {
-            Text = text, FontSize = 17, FontWeight = FontWeight.Medium, FontFeatures = TnumFeatures,
-            Foreground = Res(measured ? "TextBrush" : "MutedBrush"),
+            Text = label, FontSize = 11, FontWeight = FontWeight.Medium,
         };
-        block = measured ? number : null;
+        labelTb.Bind(TextBlock.ForegroundProperty, labelTb.GetResourceObservable("MutedBrush"));
+        heading.Children.Add(labelTb);
+
+        valueTb = new TextBlock
+        {
+            Text = "—", FontSize = 17, FontWeight = FontWeight.Medium, FontFeatures = TnumFeatures,
+        };
+        valueTb.Bind(TextBlock.ForegroundProperty, valueTb.GetResourceObservable("MutedBrush"));
+
+        unitTb = new TextBlock
+        {
+            Text = unit, FontSize = 10.5, IsVisible = false,
+            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2),
+        };
+        unitTb.Bind(TextBlock.ForegroundProperty, unitTb.GetResourceObservable("MutedBrush"));
+
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-        line.Children.Add(number);
-        if (measured)
-            line.Children.Add(new TextBlock
-            {
-                Text = unit, FontSize = 10.5, Foreground = Res("MutedBrush"),
-                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2),
-            });
+        line.Children.Add(valueTb);
+        line.Children.Add(unitTb);
+
         var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 4, Margin = new Thickness(4, 0) };
         column.Children.Add(heading);
         // Уменьшаем только длинные значения, не меняя ширину соседних колонок.
@@ -886,6 +1086,77 @@ public partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center, Child = line,
         });
         return column;
+    }
+
+    void RenderSmartTiles(UiState s)
+    {
+        var via = s.Test ? "прокси" : "VPN";
+        bool checking = s.Health.State == "Checking";
+        bool speeding = s.Check.Speeding;
+
+        if (_latValTb is not null && _latUnitTb is not null)
+        {
+            bool hasLat = s.Check.Ms > 0;
+            if (hasLat)
+            {
+                double lastLat = _lastLatTarget;
+                _latTargetVal = s.Check.Ms;
+                _latValTb.Text = StartOrContinueCountUp(s.Check.Ms, ref lastLat, ref _latStartVal, ref _latCurrentVal, ref _latAnimStart);
+                _lastLatTarget = (long)lastLat;
+            }
+            else
+            {
+                _lastLatTarget = -1;
+                _latAnimStart = -1;
+                _latCurrentVal = 0;
+                _latValTb.Text = checking ? "…" : "—";
+            }
+            _latValTb.Bind(TextBlock.ForegroundProperty, _latValTb.GetResourceObservable(hasLat ? "TextBrush" : "MutedBrush"));
+            _latUnitTb.IsVisible = hasLat;
+        }
+        ToolTip.SetTip(LatencyTileBtn, $"Задержка через {via}\nНажмите для повторного замера");
+
+        SpeedTileBtn.IsEnabled = !speeding;
+        UpdateSpeedColumn(_downValTb, _downUnitTb, s.Check.Down, speeding,
+            ref _lastDownTarget, ref _downStartVal, ref _downCurrentVal, ref _downTargetVal, ref _downAnimStart);
+        UpdateSpeedColumn(_upValTb, _upUnitTb, s.Check.Up, speeding,
+            ref _lastUpTarget, ref _upStartVal, ref _upCurrentVal, ref _upTargetVal, ref _upAnimStart);
+        ToolTip.SetTip(SpeedTileBtn, $"Измерить загрузку и отдачу через {via}");
+
+        bool wantShimmer = (speeding || checking) && CanAnimate;
+        if (wantShimmer && !_shimmerActive)
+        {
+            _shimmerActive = true;
+            _shimmerStart = _animPhase;
+            SpeedShimmer.IsVisible = true;
+            UpdateAnimTimer();
+        }
+        else if (!wantShimmer && _shimmerActive)
+        {
+            _shimmerActive = false;
+            SpeedShimmer.Opacity = 0;
+            SpeedShimmer.IsVisible = false;
+        }
+    }
+
+    void UpdateSpeedColumn(TextBlock? valueTb, TextBlock? unitTb, double value, bool speeding,
+        ref double last, ref double start, ref double current, ref double target, ref double anim)
+    {
+        if (valueTb is null || unitTb is null) return;
+        bool measured = !speeding && value >= 0;
+        if (measured)
+        {
+            target = value;
+            valueTb.Text = StartOrContinueCountUp(value, ref last, ref start, ref current, ref anim);
+        }
+        else
+        {
+            last = anim = -1;
+            current = 0;
+            valueTb.Text = speeding ? "…" : "—";
+        }
+        valueTb.Bind(TextBlock.ForegroundProperty, valueTb.GetResourceObservable(measured ? "TextBrush" : "MutedBrush"));
+        unitTb.IsVisible = measured;
     }
 
     void PositionThumb(Grid grid, Border thumb, int index, bool animate)
@@ -992,8 +1263,8 @@ public partial class MainWindow : Window
             UpdBtn.Padding = new Thickness(12, 0);
             UpdBtn.IsEnabled = false;
             var ic = Icons.Make("refresh", 17, 1.9, "TextBrush");
-            _updSpinTransform = new RotateTransform(0);
-            ic.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
+            _updSpinTransform = new RotateTransform(0, 8.5, 8.5);
+            ic.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Absolute);
             ic.RenderTransform = _updSpinTransform;
             var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
             sp.Children.Add(ic);
@@ -1036,352 +1307,652 @@ public partial class MainWindow : Window
 
     static string FormatGroupMeta(UiGroup g)
     {
-        var okServers = g.All.Where(x => x.Ms is > 0).ToList();
         bool hasAnyPing = g.All.Any(x => x.Ms is not null);
         if (!hasAnyPing) return g.Subline;
 
-        var parts = new List<string> { $"{okServers.Count}/{g.All.Count} онлайн" };
+        int total = g.All.Count;
+        if (total == 0) return g.Subline;
+        int ok = g.All.Count(x => x.Ms is > 0);
+        string status = total switch
+        {
+            1 => ok == 1 ? "Сервер доступен" : "Сервер недоступен",
+            2 => ok == 2 ? "Оба сервера доступны" : ok == 1 ? "Доступен 1 из 2 серверов" : "Оба сервера недоступны",
+            _ => ok == 0 ? "Нет доступных серверов" : $"{ok} онлайн",
+        };
+
         var bar = g.Subline.IndexOf(" · ", StringComparison.Ordinal);
         if (bar >= 0)
         {
             var extra = g.Subline[(bar + 3)..].Trim();
-            if (extra.Length > 0) parts.Add(extra);
+            if (extra.Length > 0) return $"{status} · {extra}";
         }
-        if (okServers.Count > 0)
+        return status;
+    }
+
+    static void BindRes(AvaloniaObject target, AvaloniaProperty property, string key)
+    {
+        if (target is StyledElement se)
+            target.Bind(property, se.GetResourceObservable(key));
+    }
+
+    GroupView CreateGroupView(UiGroup g)
+    {
+        var gid = g.Id;
+        var card = new Border
         {
-            long minMs = okServers.Min(x => x.Ms!.Value);
-            parts.Add($"мин. {minMs} мс");
+            CornerRadius = new CornerRadius(22),
+            BorderThickness = new Thickness(1),
+        };
+        BindRes(card, Border.BackgroundProperty, "PanelBrush");
+        BindRes(card, Border.BorderBrushProperty, "Line2Brush");
+        BindRes(card, Border.BoxShadowProperty, "CardShadow");
+
+        var innerPanel = new Panel();
+        var sheen = new Border { CornerRadius = new CornerRadius(21), IsHitTestVisible = false };
+        BindRes(sheen, Border.BackgroundProperty, "PanelSheenBrush");
+        innerPanel.Children.Add(sheen);
+
+        var rim = new Border
+        {
+            Height = 1, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(20, 0, 20, 0), Opacity = 0.85, IsHitTestVisible = false,
+        };
+        BindRes(rim, Border.BackgroundProperty, "RimTopBrush");
+        innerPanel.Children.Add(rim);
+
+        var groupStack = new StackPanel { Margin = new Thickness(8, 8, 10, 8), Spacing = 0 };
+
+        // Заголовок группы — вариант «Без букв»
+        var hdrOuter = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto") };
+
+        var titleTb = new TextBlock
+        {
+            Text = g.Title, FontSize = 15, FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        BindRes(titleTb, TextBlock.ForegroundProperty, "TextBrush");
+
+        var countTb = new TextBlock
+        {
+            Text = g.All.Count.ToString(), FontSize = 11, FontWeight = FontWeight.Medium,
+            FontFeatures = TnumFeatures, LineHeight = 16,
+        };
+        BindRes(countTb, TextBlock.ForegroundProperty, "MutedBrush");
+        var countBadge = new Border
+        {
+            CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 1),
+            VerticalAlignment = VerticalAlignment.Center, Child = countTb,
+        };
+        BindRes(countBadge, Border.BackgroundProperty, "CountBgBrush");
+
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        titleRow.Children.Add(titleTb);
+        titleRow.Children.Add(countBadge);
+
+        var metaTb = new TextBlock
+        {
+            FontSize = 12, FontFeatures = TnumFeatures,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        BindRes(metaTb, TextBlock.ForegroundProperty, "MutedBrush");
+
+        var gt = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
+        gt.Children.Add(titleRow);
+        gt.Children.Add(metaTb);
+
+        var hdrBtn = new Button { Content = gt };
+        hdrBtn.Classes.Add("groupHeaderBtn");
+        hdrBtn.Click += (_, _) => _app.Command("toggleGroup", new JsonObject { ["id"] = gid });
+        Grid.SetColumn(hdrBtn, 0);
+        hdrOuter.Children.Add(hdrBtn);
+
+        var actionsRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 2, 0),
+        };
+        var dotsBtn = new Button { Content = Icons.Make("dots", 16, 1.8, "MutedBrush", fillDots: true) };
+        dotsBtn.Classes.Add("hdrIconBtn");
+        ToolTip.SetTip(dotsBtn, "Действия с группой");
+        actionsRow.Children.Add(dotsBtn);
+
+        var chevIcon = Icons.Make("chev", 15, 1.9, "MutedBrush");
+        chevIcon.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
+        chevIcon.RenderTransform = TransformOperations.Parse("rotate(0deg)");
+        chevIcon.Transitions =
+        [
+            new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(260), Easing = SmoothEase },
+        ];
+        var chevBtn = new Button { Content = chevIcon };
+        chevBtn.Classes.Add("hdrIconBtn");
+        chevBtn.Click += (_, _) => _app.Command("toggleGroup", new JsonObject { ["id"] = gid });
+        actionsRow.Children.Add(chevBtn);
+
+        Grid.SetColumn(actionsRow, 1);
+        hdrOuter.Children.Add(actionsRow);
+        groupStack.Children.Add(hdrOuter);
+
+        // Тело группы (аккордеон со скользящей подсветкой)
+        var divider = new Border { Height = 1, Margin = new Thickness(10, 2, 8, 8) };
+        BindRes(divider, Border.BackgroundProperty, "LineSoftBrush");
+
+        var activeBar = new Border
+        {
+            Width = 3, HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 12),
+            CornerRadius = new CornerRadius(0, 3, 3, 0),
+        };
+        BindRes(activeBar, Border.BackgroundProperty, "AccBrush");
+        BindRes(activeBar, Border.BoxShadowProperty, "AccBarGlow");
+
+        var activeGlider = new Border
+        {
+            CornerRadius = new CornerRadius(13), BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 58, Opacity = 0, IsHitTestVisible = false,
+            RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
+            RenderTransform = TransformOperations.Parse("translateY(0px)"),
+            Child = activeBar,
+        };
+        BindRes(activeGlider, Border.BackgroundProperty, "AccTintBgBrush");
+        BindRes(activeGlider, Border.BorderBrushProperty, "AccRowBorderBrush");
+        activeGlider.Transitions =
+        [
+            new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(270), Easing = SmoothEase },
+            new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = FastEase },
+        ];
+
+        var rowsPanel = new StackPanel { Spacing = 4 };
+        var rowsHost = new Panel { Margin = new Thickness(2, 0, 2, 4) };
+        rowsHost.Children.Add(activeGlider);
+        rowsHost.Children.Add(rowsPanel);
+
+        var bodyInner = new StackPanel { Spacing = 0 };
+        bodyInner.Children.Add(divider);
+        bodyInner.Children.Add(rowsHost);
+
+        var bodyClip = new Border { ClipToBounds = true, Child = bodyInner, IsVisible = false, MaxHeight = 0, Opacity = 0 };
+
+        groupStack.Children.Add(bodyClip);
+        innerPanel.Children.Add(groupStack);
+        card.Child = innerPanel;
+
+        var gv = new GroupView
+        {
+            Card = card, TitleTb = titleTb, CountTb = countTb, MetaTb = metaTb,
+            DotsBtn = dotsBtn, ChevBtn = chevBtn, ChevIcon = chevIcon,
+            BodyClip = bodyClip, BodyInner = bodyInner, ActiveGlider = activeGlider,
+            RowsPanel = rowsPanel, LatestGroup = g,
+        };
+
+        dotsBtn.Click += (_, _) => ShowGroupMenu(dotsBtn, gv.LatestGroup);
+        metaTb.PointerPressed += (_, e) =>
+        {
+            if (!gv.LatestGroup.Pinging && !string.IsNullOrEmpty(gv.LatestGroup.PingMore))
+            {
+                e.Handled = true;
+                Toast(gv.LatestGroup.PingMore);
+            }
+        };
+
+        return gv;
+    }
+
+    ServerRowView CreateServerRowView(UiGroup g, UiServer srv)
+    {
+        var flag = new FlagBadge(srv.Flag, 21, 14.5)
+        {
+            RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
+            RenderTransform = TransformOperations.Parse("scale(1)"),
+        };
+        flag.Transitions =
+        [
+            new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(180), Easing = SmoothEase },
+        ];
+        Grid.SetColumn(flag, 0);
+
+        var nameTb = new TextBlock
+        {
+            FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        BindRes(nameTb, TextBlock.ForegroundProperty, "TextBrush");
+
+        var descTb = new TextBlock
+        {
+            FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        BindRes(descTb, TextBlock.ForegroundProperty, "MutedBrush");
+
+        var sn = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+        sn.Children.Add(nameTb);
+        sn.Children.Add(descTb);
+        Grid.SetColumn(sn, 2);
+
+        var connDot = new Border
+        {
+            Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        BindRes(connDot, Border.BackgroundProperty, "AccBrush");
+        BindRes(connDot, Border.BoxShadowProperty, "DotGlowAcc");
+
+        var connText = new TextBlock
+        {
+            Text = "Подключён", FontSize = 12, FontWeight = FontWeight.Medium,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        BindRes(connText, TextBlock.ForegroundProperty, "TextSoftBrush");
+
+        var connPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 6,
+            Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0, IsVisible = false,
+        };
+        connPanel.Transitions =
+        [
+            new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = FastEase },
+        ];
+        connPanel.Children.Add(connDot);
+        connPanel.Children.Add(connText);
+        Grid.SetColumn(connPanel, 3);
+
+        var pingTb = new TextBlock
+        {
+            FontSize = 13, FontWeight = FontWeight.Medium, FontFeatures = TnumFeatures,
+            MinWidth = 58, TextAlignment = TextAlignment.Right,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
+            RenderTransform = TransformOperations.Parse("translateY(0px)"),
+        };
+        BindRes(pingTb, TextBlock.ForegroundProperty, "MutedBrush");
+        pingTb.Transitions =
+        [
+            new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(220), Easing = FastEase },
+            new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(220), Easing = SmoothEase },
+        ];
+        Grid.SetColumn(pingTb, 4);
+
+        var rowGrid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("26,12,*,Auto,Auto") };
+        rowGrid.Children.Add(flag);
+        rowGrid.Children.Add(sn);
+        rowGrid.Children.Add(connPanel);
+        rowGrid.Children.Add(pingTb);
+
+        var btn = new Button { Content = rowGrid };
+        btn.Classes.Add("srvRow");
+
+        var rv = new ServerRowView
+        {
+            Btn = btn, Flag = flag, NameTb = nameTb, DescTb = descTb,
+            ConnPanel = connPanel, PingTb = pingTb,
+            LatestServer = srv, LatestGroup = g, FlatIdx = -1,
+        };
+
+        btn.Click += (_, _) =>
+        {
+            _focusIdx = rv.FlatIdx;
+            _app.Command("select", new JsonObject { ["link"] = rv.LatestServer.Link });
+        };
+        btn.DoubleTapped += (_, _) => ConnectTo(rv.FlatIdx);
+        btn.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed)
+            {
+                e.Handled = true;
+                ShowServerMenu(btn, e.GetPosition(RootPanel), rv.LatestGroup, rv.LatestServer, rv.FlatIdx);
+            }
+        };
+
+        return rv;
+    }
+
+    void ApplyGroupOpenState(GroupView gv, bool open, bool animate)
+    {
+        gv.IsOpen = open;
+        gv.DotsBtn.Opacity = open ? 1.0 : 0.65;
+        ToolTip.SetTip(gv.ChevBtn, open ? "Свернуть группу" : "Развернуть группу");
+
+        int gen = ++gv.AnimGen;
+        if (!animate || !CanAnimate)
+        {
+            gv.ChevIcon.Transitions = null;
+            gv.ChevIcon.RenderTransform = TransformOperations.Parse(open ? "rotate(90deg)" : "rotate(0deg)");
+            gv.BodyClip.Transitions = null;
+            gv.BodyClip.IsVisible = open;
+            gv.BodyClip.MaxHeight = open ? double.PositiveInfinity : 0;
+            gv.BodyClip.Opacity = open ? 1 : 0;
+            Dispatcher.UIThread.Post(() =>
+            {
+                gv.ChevIcon.Transitions =
+                [
+                    new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(260), Easing = SmoothEase },
+                ];
+            }, DispatcherPriority.Render);
+            if (open) ScheduleGliderUpdate(gv, animate: false);
+            return;
         }
-        return string.Join(" · ", parts);
+
+        gv.ChevIcon.RenderTransform = TransformOperations.Parse(open ? "rotate(90deg)" : "rotate(0deg)");
+        double width = gv.BodyClip.Bounds.Width > 0 ? gv.BodyClip.Bounds.Width : Math.Max(300, ListPanel.Bounds.Width - 18);
+        gv.BodyClip.IsVisible = true;
+        gv.BodyInner.Measure(new Size(width, double.PositiveInfinity));
+        double targetH = Math.Max(1, gv.BodyInner.DesiredSize.Height);
+
+        gv.BodyClip.Transitions = null;
+        if (open)
+        {
+            gv.BodyClip.MaxHeight = 0;
+            gv.BodyClip.Opacity = 0;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (gen != gv.AnimGen) return;
+                gv.BodyClip.Transitions =
+                [
+                    new DoubleTransition { Property = Layoutable.MaxHeightProperty, Duration = TimeSpan.FromMilliseconds(280), Easing = SmoothEase },
+                    new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(220), Easing = FastEase },
+                ];
+                gv.BodyClip.MaxHeight = targetH;
+                gv.BodyClip.Opacity = 1;
+                ScheduleGliderUpdate(gv, animate: false);
+                DispatcherTimer.RunOnce(() =>
+                {
+                    if (gen != gv.AnimGen || !gv.IsOpen) return;
+                    gv.BodyClip.Transitions = null;
+                    gv.BodyClip.MaxHeight = double.PositiveInfinity;
+                }, TimeSpan.FromMilliseconds(310));
+            }, DispatcherPriority.Render);
+        }
+        else
+        {
+            double curH = gv.BodyClip.Bounds.Height > 0 ? gv.BodyClip.Bounds.Height : targetH;
+            gv.BodyClip.MaxHeight = curH;
+            gv.BodyClip.Opacity = 1;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (gen != gv.AnimGen) return;
+                gv.BodyClip.Transitions =
+                [
+                    new DoubleTransition { Property = Layoutable.MaxHeightProperty, Duration = TimeSpan.FromMilliseconds(260), Easing = SmoothEase },
+                    new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(180), Easing = FastEase },
+                ];
+                gv.BodyClip.MaxHeight = 0;
+                gv.BodyClip.Opacity = 0;
+                DispatcherTimer.RunOnce(() =>
+                {
+                    if (gen != gv.AnimGen || gv.IsOpen) return;
+                    gv.BodyClip.IsVisible = false;
+                }, TimeSpan.FromMilliseconds(280));
+            }, DispatcherPriority.Render);
+        }
+    }
+
+    void ScheduleGliderUpdate(GroupView gv, bool animate)
+    {
+        if (gv.GliderPendingLayout) return;
+        gv.GliderPendingLayout = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            gv.GliderPendingLayout = false;
+            UpdateGroupGlider(gv, animate && CanAnimate && gv.GliderPlaced);
+        }, DispatcherPriority.Loaded);
+    }
+
+    void UpdateGroupGlider(GroupView gv, bool animate)
+    {
+        ServerRowView? active = null;
+        foreach (var child in gv.RowsPanel.Children)
+        {
+            if (child is Button b && b.IsVisible && gv.Rows.Values.FirstOrDefault(r => r.Btn == b) is { } rv)
+            {
+                if (rv.LatestServer.Sel || rv.LatestServer.Connected) { active = rv; break; }
+            }
+        }
+        if (active is null || !gv.IsOpen)
+        {
+            gv.ActiveGlider.Opacity = 0;
+            return;
+        }
+        if (active.Btn.Bounds.Height <= 0)
+        {
+            ScheduleGliderUpdate(gv, animate: false);
+            return;
+        }
+
+        double y = active.Btn.Bounds.Y;
+        double h = active.Btn.Bounds.Height;
+        var target = TransformOperations.Parse($"translateY({y.ToString("0.##", CultureInfo.InvariantCulture)}px)");
+        if (!animate)
+        {
+            var saved = gv.ActiveGlider.Transitions;
+            gv.ActiveGlider.Transitions = null;
+            gv.ActiveGlider.Height = h;
+            gv.ActiveGlider.RenderTransform = target;
+            gv.ActiveGlider.Opacity = 1;
+            Dispatcher.UIThread.Post(() => gv.ActiveGlider.Transitions = saved, DispatcherPriority.Render);
+        }
+        else
+        {
+            gv.ActiveGlider.Height = h;
+            gv.ActiveGlider.RenderTransform = target;
+            gv.ActiveGlider.Opacity = 1;
+        }
+        gv.GliderPlaced = true;
+    }
+
+    void TriggerFlagPop(ServerRowView rv)
+    {
+        if (!CanAnimate) return;
+        int gen = ++rv.FlagPopGen;
+        rv.Flag.RenderTransform = TransformOperations.Parse("scale(1.20)");
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (gen != rv.FlagPopGen) return;
+            rv.Flag.RenderTransform = TransformOperations.Parse("scale(1)");
+        }, TimeSpan.FromMilliseconds(130));
     }
 
     void RenderGroups(UiState s)
     {
-        ListPanel.Children.Clear();
         _rowsFlat.Clear();
 
         var q = (SearchBox.Text ?? "").Trim().ToLowerInvariant();
+        var activeGroupIds = new HashSet<string>(StringComparer.Ordinal);
+        string? newSelectedLink = null;
         int renderedGroups = 0;
 
-        foreach (var g in s.Groups)
+        for (int gi = 0; gi < s.Groups.Count; gi++)
         {
+            var g = s.Groups[gi];
             var list = q.Length > 0
-                ? g.All.Where(x => (x.Name + " " + x.Desc + " " + g.Title).ToLowerInvariant().Contains(q)).ToList()
+                ? g.All.Where(x => (x.Name + " " + x.Desc + " " + g.Title + " " + DisplayServerName(g.Id, x.Name)).ToLowerInvariant().Contains(q)).ToList()
                 : g.All;
             if (q.Length > 0 && list.Count == 0) continue;
+            activeGroupIds.Add(g.Id);
+
+            bool isNew = !_groupViews.TryGetValue(g.Id, out var gv);
+            if (isNew)
+            {
+                gv = CreateGroupView(g);
+                _groupViews[g.Id] = gv;
+            }
+            gv!.LatestGroup = g;
+
+            // Синхронизируем порядок карточек без пересоздания
+            if (_emptyStateControl is not null)
+            {
+                ListPanel.Children.Remove(_emptyStateControl);
+                _emptyStateControl = null;
+                _emptyStateIsSearch = null;
+            }
+            int curPos = ListPanel.Children.IndexOf(gv.Card);
+            if (curPos != renderedGroups)
+            {
+                if (curPos >= 0) ListPanel.Children.RemoveAt(curPos);
+                ListPanel.Children.Insert(renderedGroups, gv.Card);
+            }
             renderedGroups++;
 
-            bool open = q.Length > 0 || !g.Collapsed;
-            var card = new Border
-            {
-                CornerRadius = new CornerRadius(22),
-                Background = Res("PanelBrush"),
-                BorderBrush = Res("Line2Brush"),
-                BorderThickness = new Thickness(1),
-                BoxShadow = ResShadow("CardShadow"),
-            };
-            var innerPanel = new Panel();
-            innerPanel.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(21),
-                Background = Res("PanelSheenBrush"),
-                IsHitTestVisible = false,
-            });
-            innerPanel.Children.Add(new Border
-            {
-                Height = 1,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(20, 0, 20, 0),
-                Background = Res("RimTopBrush"),
-                Opacity = 0.85,
-                IsHitTestVisible = false,
-            });
-            var groupStack = new StackPanel { Margin = new Thickness(8), Spacing = 0 };
-
-            // Заголовок группы (Вариант C: «Тихий люкс», без вложенных рамок)
-            var gid = g.Id;
-            var hdrOuter = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("*,Auto") };
-
-            var hdrInfoGrid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("Auto,12,*") };
-            var av = new Border
-            {
-                Width = 36,
-                Height = 36,
-                CornerRadius = new CornerRadius(11),
-                Background = Res("TileBrush"),
-                BorderThickness = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new Panel
-                {
-                    Children =
-                    {
-                        new TextBlock
-                        {
-                            Text = string.IsNullOrEmpty(g.Title) ? "?" : g.Title[..1].ToUpperInvariant(),
-                            FontSize = 14,
-                            FontWeight = FontWeight.SemiBold,
-                            Foreground = Res("TextBrush"),
-                            HorizontalAlignment = HorizontalAlignment.Center,
-                            VerticalAlignment = VerticalAlignment.Center,
-                        },
-                        new Border
-                        {
-                            Width = 5,
-                            Height = 5,
-                            CornerRadius = new CornerRadius(2.5),
-                            Background = Res("AccBrush"),
-                            BoxShadow = ResShadow("DotGlowAcc"),
-                            HorizontalAlignment = HorizontalAlignment.Right,
-                            VerticalAlignment = VerticalAlignment.Bottom,
-                            Margin = new Thickness(0, 0, 4, 4),
-                        }
-                    }
-                }
-            };
-            Grid.SetColumn(av, 0);
-            hdrInfoGrid.Children.Add(av);
-
-            var gt = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            titleRow.Children.Add(new TextBlock
-            {
-                Text = g.Title,
-                FontSize = 14.5,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = Res("TextBrush"),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            titleRow.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Background = Res("TileBrush"),
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(6, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = g.All.Count.ToString(),
-                    FontSize = 11,
-                    FontWeight = FontWeight.Medium,
-                    FontFeatures = TnumFeatures,
-                    Foreground = Res("MutedBrush"),
-                    LineHeight = 16,
-                }
-            });
-            gt.Children.Add(titleRow);
+            gv.TitleTb.Text = g.Title;
+            gv.CountTb.Text = g.All.Count.ToString();
 
             var metaText = g.Pinging ? "Проверяю задержку…" : FormatGroupMeta(g);
-            var metaTb = new TextBlock
+            gv.MetaTb.Text = metaText;
+            gv.MetaTb.FontWeight = g.Pinging ? FontWeight.Medium : FontWeight.Normal;
+            BindRes(gv.MetaTb, TextBlock.ForegroundProperty, g.Pinging ? "AccTextBrush" : "MutedBrush");
+            ToolTip.SetTip(gv.MetaTb, !g.Pinging && !string.IsNullOrEmpty(g.PingMore) ? g.PingMore : null);
+
+            bool pingJustFinished = !isNew && gv.WasPinging && !g.Pinging;
+            gv.WasPinging = g.Pinging;
+
+            bool open = q.Length > 0 || !g.Collapsed;
+            if (isNew)
+                ApplyGroupOpenState(gv, open, animate: false);
+            else if (gv.IsOpen != open)
+                ApplyGroupOpenState(gv, open, animate: true);
+
+            // Обновляем строки инкрементально
+            var visibleLinks = new HashSet<string>(list.Select(x => x.Link), StringComparer.Ordinal);
+            var existingKeys = gv.Rows.Keys.ToList();
+            foreach (var oldKey in existingKeys)
             {
-                Text = metaText,
-                FontSize = 12,
-                FontWeight = g.Pinging ? FontWeight.Medium : FontWeight.Normal,
-                FontFeatures = TnumFeatures,
-                Foreground = Res(g.Pinging ? "AccTextBrush" : "MutedBrush"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
-            if (!g.Pinging && !string.IsNullOrEmpty(g.PingMore))
-            {
-                ToolTip.SetTip(metaTb, g.PingMore);
-                metaTb.PointerPressed += (_, e) => { e.Handled = true; Toast(g.PingMore); };
-            }
-            gt.Children.Add(metaTb);
-            Grid.SetColumn(gt, 2);
-            hdrInfoGrid.Children.Add(gt);
-
-            var hdrBtn = new Button { Content = hdrInfoGrid };
-            hdrBtn.Classes.Add("groupHeaderBtn");
-            hdrBtn.Click += (_, _) => _app.Command("toggleGroup", new JsonObject { ["id"] = gid });
-            Grid.SetColumn(hdrBtn, 0);
-            hdrOuter.Children.Add(hdrBtn);
-
-            // Единая матовая капсула [спидометр | ⋯ | ⌄]
-            var pillRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var pingBtn = new Button { Content = Icons.Make("gauge", 15, 1.8, g.Pinging ? "AccTextBrush" : "MutedBrush") };
-            pingBtn.Classes.Add("hdrPillBtn");
-            ToolTip.SetTip(pingBtn, $"Проверить задержку только группы «{g.Title}»");
-            pingBtn.Click += (_, _) => _app.Command("pingGroup", new JsonObject { ["id"] = gid });
-            pillRow.Children.Add(pingBtn);
-
-            pillRow.Children.Add(new Border { Width = 1, Height = 16, Background = Res("LineBrush"), VerticalAlignment = VerticalAlignment.Center });
-
-            var dotsBtn = new Button { Content = Icons.Make("dots", 15, 1.8, "MutedBrush", fillDots: true) };
-            dotsBtn.Classes.Add("hdrPillBtn");
-            ToolTip.SetTip(dotsBtn, "Действия с группой");
-            dotsBtn.Click += (_, _) => ShowGroupMenu(dotsBtn, g);
-            pillRow.Children.Add(dotsBtn);
-
-            pillRow.Children.Add(new Border { Width = 1, Height = 16, Background = Res("LineBrush"), VerticalAlignment = VerticalAlignment.Center });
-
-            var chevIcon = Icons.Make("chev", 15, 1.85, "MutedBrush");
-            if (open)
-            {
-                chevIcon.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
-                chevIcon.RenderTransform = new RotateTransform(90);
-            }
-            var chevBtn = new Button { Content = chevIcon };
-            chevBtn.Classes.Add("hdrPillBtn");
-            ToolTip.SetTip(chevBtn, open ? "Свернуть группу" : "Развернуть группу");
-            chevBtn.Click += (_, _) => _app.Command("toggleGroup", new JsonObject { ["id"] = gid });
-            pillRow.Children.Add(chevBtn);
-
-            var hdrPill = new Border
-            {
-                Margin = new Thickness(8, 0, 6, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = pillRow,
-            };
-            hdrPill.Classes.Add("hdrPillGroup");
-            Grid.SetColumn(hdrPill, 1);
-            hdrOuter.Children.Add(hdrPill);
-
-            groupStack.Children.Add(hdrOuter);
-
-            if (open)
-            {
-                groupStack.Children.Add(new Border
+                if (!g.All.Any(x => x.Link == oldKey))
                 {
-                    Height = 1,
-                    Background = Res("LineSoftBrush"),
-                    Margin = new Thickness(10, 2, 10, 6),
-                });
-
-                var rowsPanel = new StackPanel { Spacing = 4, Margin = new Thickness(2, 0, 2, 2) };
-                foreach (var srv in list)
-                {
-                    bool isActive = srv.Sel || srv.Connected;
-                    var rowGrid = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("26,12,*,Auto,Auto") };
-                    var flag = new FlagBadge(srv.Flag, 20, 14);
-                    Grid.SetColumn(flag, 0);
-                    rowGrid.Children.Add(flag);
-
-                    var sn = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-                    sn.Children.Add(new TextBlock
-                    {
-                        Text = srv.Name,
-                        FontSize = 14,
-                        FontWeight = isActive ? FontWeight.SemiBold : FontWeight.Medium,
-                        Foreground = Res("TextBrush"),
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                    });
-                    sn.Children.Add(new TextBlock
-                    {
-                        Text = srv.Desc,
-                        FontSize = 12,
-                        Foreground = Res("MutedBrush"),
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                    });
-                    Grid.SetColumn(sn, 2);
-                    rowGrid.Children.Add(sn);
-
-                    if (srv.Connected)
-                    {
-                        var connStack = new StackPanel
-                        {
-                            Orientation = Orientation.Horizontal,
-                            Spacing = 12,
-                            Margin = new Thickness(0, 0, 12, 0),
-                            VerticalAlignment = VerticalAlignment.Center,
-                        };
-                        connStack.Children.Add(new StackPanel
-                        {
-                            Orientation = Orientation.Horizontal,
-                            Spacing = 6,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            Children =
-                            {
-                                new Border
-                                {
-                                    Width = 6,
-                                    Height = 6,
-                                    CornerRadius = new CornerRadius(3),
-                                    Background = Res("AccBrush"),
-                                    BoxShadow = ResShadow("DotGlowAcc"),
-                                    VerticalAlignment = VerticalAlignment.Center,
-                                },
-                                new TextBlock
-                                {
-                                    Text = "Подключён",
-                                    FontSize = 11.5,
-                                    FontWeight = FontWeight.Medium,
-                                    Foreground = Res("TextSoftBrush"),
-                                    VerticalAlignment = VerticalAlignment.Center,
-                                }
-                            }
-                        });
-                        connStack.Children.Add(new Border
-                        {
-                            Width = 1,
-                            Height = 22,
-                            Background = Res("LineBrush"),
-                            VerticalAlignment = VerticalAlignment.Center,
-                        });
-                        Grid.SetColumn(connStack, 3);
-                        rowGrid.Children.Add(connStack);
-                    }
-
-                    var pingBlock = new TextBlock
-                    {
-                        Text = srv.Ms switch { null => "—", < 0 => "Нет", _ => $"{srv.Ms} мс" },
-                        FontSize = 13, FontWeight = FontWeight.Medium, FontFeatures = TnumFeatures,
-                        Foreground = Res("MutedBrush"), MinWidth = 74, TextAlignment = TextAlignment.Right,
-                        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
-                        Opacity = srv.Age is > 30 ? 0.75 : 1,
-                    };
-
-                    ToolTip.SetTip(pingBlock, srv.Ms is null
-                        ? "Задержку этого сервера ещё не проверяли"
-                        : $"Последняя проверка сервера: {(srv.Age is < 1 ? "только что" : $"{srv.Age} мин назад")}");
-                    Grid.SetColumn(pingBlock, 4);
-                    rowGrid.Children.Add(pingBlock);
-
-                    var btn = new Button { Content = rowGrid };
-                    btn.Classes.Add("srvRow");
-                    if (isActive) btn.Classes.Add("sel");
-                    int idx = _rowsFlat.Count;
-                    if (idx == _focusIdx) btn.Classes.Add("focus");
-                    _rowsFlat.Add((srv.Link, g.Id, btn));
-
-                    var link = srv.Link;
-                    btn.Click += (_, _) => { _focusIdx = idx; _app.Command("select", new JsonObject { ["link"] = link }); };
-                    btn.DoubleTapped += (_, _) => ConnectTo(idx);
-                    btn.PointerPressed += (_, e) =>
-                    {
-                        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed)
-                        {
-                            e.Handled = true;
-                            ShowServerMenu(btn, e.GetPosition(RootPanel), g, srv, idx);
-                        }
-                    };
-                    rowsPanel.Children.Add(btn);
+                    gv.RowsPanel.Children.Remove(gv.Rows[oldKey].Btn);
+                    gv.Rows.Remove(oldKey);
                 }
-                groupStack.Children.Add(rowsPanel);
             }
 
-            innerPanel.Children.Add(groupStack);
-            card.Child = innerPanel;
-            ListPanel.Children.Add(card);
+            int rowOrderIdx = 0;
+            for (int si = 0; si < g.All.Count; si++)
+            {
+                var srv = g.All[si];
+                if (!gv.Rows.TryGetValue(srv.Link, out var rv))
+                {
+                    rv = CreateServerRowView(g, srv);
+                    gv.Rows[srv.Link] = rv;
+                    gv.RowsPanel.Children.Add(rv.Btn);
+                }
+                rv.LatestServer = srv;
+                rv.LatestGroup = g;
+
+                bool show = visibleLinks.Contains(srv.Link);
+                rv.Btn.IsVisible = show;
+                int childIdx = gv.RowsPanel.Children.IndexOf(rv.Btn);
+                if (childIdx != si && si < gv.RowsPanel.Children.Count)
+                {
+                    gv.RowsPanel.Children.RemoveAt(childIdx);
+                    gv.RowsPanel.Children.Insert(si, rv.Btn);
+                }
+
+                rv.Flag.Emoji = srv.Flag;
+                bool isActive = srv.Sel || srv.Connected;
+                rv.NameTb.Text = DisplayServerName(g.Id, srv.Name);
+                rv.NameTb.FontWeight = isActive ? FontWeight.SemiBold : FontWeight.Medium;
+                rv.DescTb.Text = srv.Desc;
+
+                rv.ConnPanel.IsVisible = srv.Connected;
+                rv.ConnPanel.Opacity = srv.Connected ? 1 : 0;
+
+                double targetOpacity = srv.Age is > 30 ? 0.75 : 1.0;
+                rv.PingTb.Text = srv.Ms switch { null => "—", < 0 => "Нет", _ => $"{srv.Ms} мс" };
+                ToolTip.SetTip(rv.PingTb, srv.Ms is null
+                    ? "Задержку этого сервера ещё не проверяли"
+                    : $"Последняя проверка сервера: {(srv.Age is < 1 ? "только что" : $"{srv.Age} мин назад")}");
+
+                if (pingJustFinished && show && CanAnimate && rowOrderIdx < 14)
+                {
+                    var savedTrans = rv.PingTb.Transitions;
+                    rv.PingTb.Transitions = null;
+                    rv.PingTb.Opacity = 0;
+                    rv.PingTb.RenderTransform = TransformOperations.Parse("translateY(4px)");
+                    var targetTb = rv.PingTb;
+                    int delayMs = rowOrderIdx * 42;
+                    DispatcherTimer.RunOnce(() =>
+                    {
+                        targetTb.Transitions = savedTrans;
+                        targetTb.Opacity = targetOpacity;
+                        targetTb.RenderTransform = TransformOperations.Parse("translateY(0px)");
+                    }, TimeSpan.FromMilliseconds(Math.Max(16, delayMs)));
+                }
+                else
+                {
+                    rv.PingTb.Opacity = targetOpacity;
+                    rv.PingTb.RenderTransform = TransformOperations.Parse("translateY(0px)");
+                }
+
+                if (isActive)
+                {
+                    rv.Btn.Classes.Add("sel");
+                    newSelectedLink ??= srv.Link;
+                    if (_lastSelectedLink is not null && _lastSelectedLink != srv.Link && show && open)
+                        TriggerFlagPop(rv);
+                }
+                else
+                {
+                    rv.Btn.Classes.Remove("sel");
+                }
+
+                if (show && open)
+                {
+                    rv.FlatIdx = _rowsFlat.Count;
+                    if (rv.FlatIdx == _focusIdx) rv.Btn.Classes.Add("focus");
+                    else rv.Btn.Classes.Remove("focus");
+                    _rowsFlat.Add((srv.Link, g.Id, rv.Btn));
+                    rowOrderIdx++;
+                }
+                else
+                {
+                    rv.FlatIdx = -1;
+                    rv.Btn.Classes.Remove("focus");
+                }
+            }
+
+            ScheduleGliderUpdate(gv, animate: !isNew);
+        }
+
+        _lastSelectedLink = newSelectedLink;
+
+        // Удаляем пропавшие группы
+        var staleGroups = _groupViews.Keys.Where(id => !activeGroupIds.Contains(id)).ToList();
+        foreach (var id in staleGroups)
+        {
+            ListPanel.Children.Remove(_groupViews[id].Card);
+            _groupViews.Remove(id);
         }
 
         if (renderedGroups == 0)
         {
-            if (q.Length > 0)
+            bool isSearch = q.Length > 0;
+            if (_emptyStateControl is null || _emptyStateIsSearch != isSearch)
             {
-                ListPanel.Children.Add(new TextBlock
-                {
-                    Text = "Ничего не найдено.\nПроверьте написание или очистите поиск (Esc).",
-                    Foreground = Res("MutedBrush"),
-                    FontSize = 13.5,
-                    LineHeight = 22,
-                    TextAlignment = TextAlignment.Center,
-                    Margin = new Thickness(20, 36),
-                });
-            }
-            else
-            {
-                ListPanel.Children.Add(BuildOnboarding());
+                if (_emptyStateControl is not null) ListPanel.Children.Remove(_emptyStateControl);
+                _emptyStateIsSearch = isSearch;
+                _emptyStateControl = isSearch
+                    ? new TextBlock
+                    {
+                        Text = "Ничего не найдено.\nПроверьте написание или очистите поиск (Esc).",
+                        Foreground = Res("MutedBrush"),
+                        FontSize = 13.5,
+                        LineHeight = 22,
+                        TextAlignment = TextAlignment.Center,
+                        Margin = new Thickness(20, 36),
+                    }
+                    : BuildOnboarding();
+                ListPanel.Children.Add(_emptyStateControl);
             }
         }
+    }
+
+    public void OpenGroupMenuForTest(string groupId)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => OpenGroupMenuForTest(groupId));
+            return;
+        }
+        if (_groupViews.TryGetValue(groupId, out var gv))
+            ShowGroupMenu(gv.DotsBtn, gv.LatestGroup);
     }
 
     Control BuildOnboarding()
@@ -1766,6 +2337,7 @@ public partial class MainWindow : Window
 
     public void ShutdownCleanly()
     {
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _tickTimer.Stop();
         _animTimer.Stop();
         _toastTimer.Stop();
