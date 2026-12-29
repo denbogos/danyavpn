@@ -4,7 +4,9 @@
 
 # DanyaVPN
 
-**Нативный VPN-клиент для Windows и Android на базе Xray-core — без WebView2, рекламы и телеметрии**
+**DanyaVPN — нативный клиент для Windows и Android на базе Xray-core. Профили, подписки и раздельная маршрутизация.**
+
+Без WebView2, рекламы и телеметрии.
 
 [![Windows 2.5.2](https://img.shields.io/badge/Windows-2.5.2-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
 [![Android 2.4.3](https://img.shields.io/badge/Android-2.4.3-3DE4AF?style=flat-square&logo=android&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
