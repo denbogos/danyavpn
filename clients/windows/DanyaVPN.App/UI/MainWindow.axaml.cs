@@ -1463,7 +1463,7 @@ public partial class MainWindow : Window
             RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
             RenderTransform = TransformOperations.Parse("translateY(0px)"),
         };
-        activeGlider.Background=Brushes.Transparent;
+        activeGlider.Background=Res("HoverBrush");
         activeGlider.BorderBrush=Brushes.Transparent;
         activeGlider.Transitions =
         [
@@ -1731,6 +1731,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        gv.ActiveGlider.Background=Res("HoverBrush");
         double y = active.Btn.Bounds.Y;
         double h = active.Btn.Bounds.Height;
         var target = TransformOperations.Parse($"translateY({y.ToString("0.##", CultureInfo.InvariantCulture)}px)");

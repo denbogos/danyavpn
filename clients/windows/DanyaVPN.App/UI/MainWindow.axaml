@@ -80,6 +80,7 @@
                     BoxShadow="{DynamicResource CardShadow}">
               <Panel>
                 <Border CornerRadius="21" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
+                <Border x:Name="ConnReflection" CornerRadius="21" IsHitTestVisible="False"/>
                 <Border Height="1" VerticalAlignment="Top" Margin="20,0,20,0"
                         Background="{DynamicResource RimTopBrush}" Opacity="0.85" IsHitTestVisible="False" />
                 <StackPanel x:Name="ConnContent" Margin="16,15,16,14" Spacing="0">
@@ -231,12 +232,13 @@
             </Border>
 
             <!-- Карточка маршрутизации -->
-            <Border CornerRadius="22"
+            <Border x:Name="RoutingCard" CornerRadius="22"
                     Background="{DynamicResource PanelBrush}"
                     BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1"
                     BoxShadow="{DynamicResource CardShadow}">
               <Panel>
                 <Border CornerRadius="21" Background="{DynamicResource PanelSheenBrush}" IsHitTestVisible="False" />
+                <Border x:Name="RoutingReflection" CornerRadius="21" IsHitTestVisible="False"/>
                 <Border Height="1" VerticalAlignment="Top" Margin="20,0,20,0"
                         Background="{DynamicResource RimTopBrush}" Opacity="0.85" IsHitTestVisible="False" />
                 <StackPanel Margin="15,12,15,11" Spacing="0">
@@ -340,6 +342,7 @@
           <Border x:Name="PlotCard" Grid.Row="3" Margin="8,0,8,7" CornerRadius="19" ClipToBounds="True"
                   Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1">
             <Grid RowDefinitions="*,45">
+              <Border x:Name="MapReflection" Grid.RowSpan="2" CornerRadius="18" IsHitTestVisible="False" ZIndex="4"/>
               <Button x:Name="AtlasButton" Click="OnAtlasPlot" Classes="ghostBtn" Padding="0" BorderThickness="0"
                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                       VerticalContentAlignment="Stretch" ToolTip.Tip="Открыть график за минуту">
@@ -351,7 +354,7 @@
                       </Ellipse>
                       <Image Source="/Assets/Atlas.png" Width="390" Height="168"/>
                       <Path x:Name="AtlasGlow" StrokeThickness="7" Stroke="#2550FFCB" IsVisible="False"/><Path x:Name="AtlasArc" StrokeThickness="1.9" Stroke="#9DF8DD"/>
-                      <Border x:Name="AtlasLight" Background="White" Width="5" Height="5" CornerRadius="3" BoxShadow="0 0 8 3 #CC62FFE1"/>
+                      <Border x:Name="AtlasLight" Background="White" Width="6" Height="6" CornerRadius="3" BoxShadow="0 0 10 4 #BE62FFE1"/>
                       <Border x:Name="AtlasOrigin" Canvas.Left="255" Canvas.Top="81.5" CornerRadius="8" Background="#B1DCFF" BorderBrush="#5489B1" BorderThickness="4" Width="14" Height="14"/>
                       <TextBlock x:Name="OriginText" Canvas.Left="275" Canvas.Top="79" Text="Москва" Foreground="White" FontSize="12" FontWeight="SemiBold" Background="#88102432" Padding="4,1"/>
                       <Border x:Name="AtlasTarget" CornerRadius="8" Background="#B3FFDF" BorderBrush="#268A74" BorderThickness="4" Width="15" Height="15" BoxShadow="0 0 15 5 #8054F8BE"/>

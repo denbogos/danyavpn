@@ -131,6 +131,37 @@ public partial class MainWindow
         var metrics=new Border{CornerRadius=new CornerRadius(14),Background=Res("HoverBrush"),Padding=new Thickness(4,11),
             Child=Row("*,*,*",Metric("Задержка"),Metric("↓ Приём"),Metric("↑ Отдача"))};
         panel.Children.Add(metrics);
+        var trend = new Polyline { Stroke=Res("AccTextBrush"), StrokeThickness=1.65, IsHitTestVisible=false };
+        var chart = new Canvas { Height=36, ClipToBounds=true };
+        chart.Children.Add(trend);
+        var rateLabel=Text("Приём · 30 с",12,"MutedBrush");
+        var history=new Queue<double>();
+        var graph=new StackPanel { Spacing=3, Children={rateLabel,chart} };
+        panel.Children.Add(graph);
+        long prevTime=0,prevBytes=0;
+        string? measuredLink=null;
+        void MiniTraffic(bool connected,string? link){
+            graph.IsVisible=connected && !_compactMini;
+            if(!graph.IsVisible || link!=measuredLink){
+                history.Clear();prevTime=0;measuredLink=link;trend.Points=new Points();
+                rateLabel.Text="Приём · 30 с";
+            }
+            if(!graph.IsVisible || !mini.IsVisible || mini.WindowState==WindowState.Minimized)return;
+            var (rx,_)=_app.Vpn.Traffic();
+            long now=Environment.TickCount64,dt=now-prevTime;
+            if(prevTime>0 && dt is >0 and <3000 && rx>=prevBytes){
+                double rate=(rx-prevBytes)*.008/dt;
+                history.Enqueue(rate);
+                while(history.Count>30)history.Dequeue();
+                double peak=Math.Max(.1,history.Max());
+                var pts=new Points();
+                int n=30-history.Count;
+                foreach(double v in history)pts.Add(new Point(1+n++*Math.Max(1,chart.Bounds.Width-2)/29,34-32*v/peak));
+                trend.Points=pts;
+                rateLabel.Text=$"↓ {rate:0.0} Мбит/с  ·  30 с";
+            } else { history.Clear();trend.Points=new Points();rateLabel.Text="Приём · 30 с"; }
+            prevTime=now;prevBytes=rx;
+        }
         var choices=new StackPanel{Spacing=4};
         var picker=new ScrollViewer{MaxHeight=152,Content=choices,IsVisible=false};
         var server=Make("",()=>{
@@ -170,6 +201,7 @@ public partial class MainWindow
             spark.IsVisible=on && _animationsEnabled && _app.Settings.OrbitMotion && mini.IsVisible;
             if(spark.IsVisible)orbitTimer.Start();else orbitTimer.Stop();
             metrics.IsVisible=!_compactMini;
+            MiniTraffic(on,_app.Settings.Selected);
             values[0].Text=on&&s.Check.Ms>0?$"{s.Check.Ms} мс":"—";
             values[1].Text=on&&s.Check.Down>0?$"{s.Check.Down:0.#} Мбит/с":"—";
             values[2].Text=on&&s.Check.Up>0?$"{s.Check.Up:0.#} Мбит/с":"—";

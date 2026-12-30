@@ -316,7 +316,27 @@ public final class MainActivity extends Activity {
             t.setEllipsize(TextUtils.TruncateAt.END);
             t.setPadding(dp(11),0,dp(11),0);
             t.setGravity(Gravity.CENTER);
-            t.setOnClickListener(v -> { viewedGroup = id; fillServers(); });
+            t.setOnClickListener(v -> {
+                if (id.equals(viewedGroup)) return;
+                boolean animate = effectsAllowed();
+                int direction = colDirection(v);
+                viewedGroup = id;
+                fillServers();
+                if (animate && serverBox.getChildCount() > 0) {
+                    View cardView = serverBox.getChildAt(0);
+                    if (cardView instanceof ViewGroup) {
+                        ViewGroup group = (ViewGroup) cardView;
+                        for (int index=2;index<Math.min(9,group.getChildCount());index++) {
+                            View row=group.getChildAt(index);
+                            row.setTranslationX(dp(12)*direction);
+                            row.setAlpha(.65f);
+                            row.animate().alpha(1f).translationX(0).setDuration(180)
+                                .setStartDelay((index-2)*12L)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                        }
+                    }
+                }
+            });
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
             col.addView(t, lp(WRAP, dp(46), 0));
@@ -335,6 +355,16 @@ public final class MainActivity extends Activity {
     private final java.util.Map<String,Long> previousDelay=new java.util.HashMap<>();
     private java.util.Set<String> freshDelay=java.util.Collections.emptySet();
     private int delayOrder;
+    private int colDirection(View tab) {
+        View column=(View)tab.getParent();
+        ViewGroup strip=(ViewGroup)column.getParent();
+        for(int i=0;i<strip.getChildCount();i++){
+            View child=strip.getChildAt(i);
+            if(child==column)return -1;
+            if(child instanceof ViewGroup && ((ViewGroup)child).getChildAt(0).isSelected())return 1;
+        }
+        return 1;
+    }
     private boolean effectsAllowed(){
         PowerManager pm=getSystemService(PowerManager.class);
         return orbitMotion && animatorsEnabled() && hasWindowFocus() && (pm==null || (!pm.isPowerSaveMode() && pm.isInteractive()));
@@ -1957,9 +1987,9 @@ public final class MainActivity extends Activity {
         Dialog d = new Dialog(this);
         if(effectsAllowed())d.setOnShowListener(ignore->{
             View sheetView=d.getWindow().getDecorView();
-            sheetView.setTranslationY(dp(48));sheetView.setAlpha(0f);
-            sheetView.animate().translationY(0f).alpha(1f).setDuration(265)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(.55f)).start();
+            sheetView.setTranslationY(dp(26));sheetView.setAlpha(.48f);
+            sheetView.animate().translationY(0f).alpha(1f).setDuration(215)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         });
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCanceledOnTouchOutside(true);
@@ -2310,9 +2340,9 @@ public final class MainActivity extends Activity {
         Dialog d = new Dialog(this);
         if(effectsAllowed())d.setOnShowListener(ignore->{
             View sheetView=d.getWindow().getDecorView();
-            sheetView.setTranslationY(dp(48));sheetView.setAlpha(0f);
-            sheetView.animate().translationY(0f).alpha(1f).setDuration(265)
-                .setInterpolator(new android.view.animation.OvershootInterpolator(.55f)).start();
+            sheetView.setTranslationY(dp(26));sheetView.setAlpha(.48f);
+            sheetView.animate().translationY(0f).alpha(1f).setDuration(215)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         });
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCanceledOnTouchOutside(true);
@@ -3559,6 +3589,7 @@ public final class MainActivity extends Activity {
             syncAnimation();
         }
         private long lastTickMs;
+        private final Paint lens = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float time, intensity = 0.22f, scale = 0.94f, speedMult = 0.28f, spinAngle, boost, flash, radarCooldown = 1.6f;
         private boolean speedingMode;
         private DanyaVpnService.State prevState;
@@ -3622,6 +3653,7 @@ public final class MainActivity extends Activity {
         }
 
         void triggerReconnect() {
+            if (!canMove()) return;
             scale = 0.84f;
             boost = 1.6f;
             flash = Math.max(flash, 0.85f);
@@ -3671,12 +3703,12 @@ public final class MainActivity extends Activity {
             boolean on = st == DanyaVpnService.State.ON, wait = st == DanyaVpnService.State.CONNECTING;
             float targetIntensity = on ? 1.0f : wait ? 0.82f : 0.22f;
             float targetScale = wait ? 0.82f : on ? 1.0f : 0.94f;
-            float baseSpeed = wait ? 3.8f : on ? (speedingMode ? 2.1f : 1.0f) : 0.28f;
+            float baseSpeed = wait ? 3.35f : on ? (speedingMode ? 2.1f : 1.0f) : 0.28f;
             float lerp = (float) (1.0 - Math.exp(-dt * 4.5));
 
             intensity += (targetIntensity - intensity) * lerp;
             scale += (targetScale - scale) * lerp;
-            speedMult += (baseSpeed + boost - speedMult) * lerp;
+            speedMult += (baseSpeed + boost - speedMult) * (float)(1.0 - Math.exp(-dt * (wait ? 6.0 : 3.2)));
             boost = Math.max(0f, boost - dt * 1.4f);
             flash = Math.max(0f, flash - dt * 1.8f);
             time += dt * speedMult;
@@ -3878,6 +3910,15 @@ public final class MainActivity extends Activity {
                 c.drawArc(cx-r*.96f,cy-r*.96f,cx+r*.96f,cy+r*.96f,32f,92f,false,ring);
             }
 
+            if (isPressed() || flash > .02f) {
+                float strength = isPressed() ? 1f : flash;
+                lens.setColor(withAlpha(0xFFFFFF, .23f * strength));
+                c.save();
+                c.rotate(-26f,cx,cy);
+                float y=cy-r*(.62f-.21f*strength);
+                c.drawOval(cx-r*.51f,y-r*.13f,cx+r*.51f,y+r*.13f,lens);
+                c.restore();
+            }
             // Верхний стеклянный блик-ободок
             ring.setStrokeWidth(dp(1.1f));
             ring.setColor(on ? 0x80D2FFF0 : cGlassBorder);

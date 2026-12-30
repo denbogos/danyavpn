@@ -37,9 +37,30 @@ public partial class MainWindow
         return new Point(210+306*Math.Cos(lat)*Math.Sin(lon),
            323-306*(Math.Cos(6*d)*Math.Sin(lat)-Math.Sin(6*d)*Math.Cos(lat)*Math.Cos(lon)));
     }
+    void AttachReflection(Border card, Border layer)
+    {
+        var glow = new RadialGradientBrush {
+            RadiusX = new RelativeScalar(180, RelativeUnit.Absolute),
+            RadiusY = new RelativeScalar(155, RelativeUnit.Absolute),
+            GradientStops = new GradientStops {
+                new GradientStop(Color.FromArgb(21,190,244,249),0),
+                new GradientStop(Color.FromArgb(0,190,244,249),1)
+            }
+        };
+        card.PointerMoved += (_,e) => {
+            if (!CanAnimate || !_app.Settings.OrbitMotion) { layer.Background=null; return; }
+            var p=e.GetPosition(card);
+            glow.Center=glow.GradientOrigin=new RelativePoint(p.X,p.Y,RelativeUnit.Absolute);
+            layer.Background=glow;
+        };
+        card.PointerExited += (_,_) => layer.Background=null;
+    }
     void InitAtlas()
     {
         SizeChanged+=(_,_)=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>{if(_state is {} current)FitAtlas(current);});
+        AttachReflection(ConnCard,ConnReflection);
+        AttachReflection(RoutingCard,RoutingReflection);
+        AttachReflection(PlotCard,MapReflection);
         Plot.SizeChanged+=(_,_)=>DrawSeries();
         Plot.PointerMoved+=(_,e)=>DrawSeries(e.GetPosition(Plot).X);
         Plot.PointerExited+=(_,_)=>DrawSeries();
@@ -113,10 +134,11 @@ public partial class MainWindow
         double k=f*f*(3-2*f);
         if(_pin!=_dest)PlacePin(f>=1?_dest:new Point(_from.X+(_dest.X-_from.X)*k,_from.Y+(_dest.Y-_from.Y)*k));
         if(!AtlasLight.IsVisible)return;
-        double t=(now%3400)/3400d,u=1-t;
+        double t=(now%3800)/3800d,u=1-t;
+        AtlasLight.Opacity=Math.Min(1,Math.Min(t,u)*10);
         Point m=Bend(_pin);
-        Canvas.SetLeft(AtlasLight,u*u*Moscow.X+2*t*u*m.X+t*t*_pin.X-2.5);
-        Canvas.SetTop(AtlasLight,u*u*Moscow.Y+2*t*u*m.Y+t*t*_pin.Y-2.5);
+        Canvas.SetLeft(AtlasLight,u*u*Moscow.X+2*t*u*m.X+t*t*_pin.X-3);
+        Canvas.SetTop(AtlasLight,u*u*Moscow.Y+2*t*u*m.Y+t*t*_pin.Y-3);
     }
     void OnAtlasPlot(object? sender,RoutedEventArgs e)=>SetGraph(true);
     void OnAtlasBack(object? sender,RoutedEventArgs e)=>SetGraph(false);
