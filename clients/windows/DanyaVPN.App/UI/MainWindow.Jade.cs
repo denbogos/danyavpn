@@ -174,6 +174,27 @@ public partial class MainWindow
         }
         var metrics=new Border{CornerRadius=new CornerRadius(14),Background=Res("HoverBrush"),Padding=new Thickness(4,11),
             Child=Row("*,*,*",Metric("Задержка"),Metric("↓ Приём"),Metric("↑ Отдача"))};
+        bool expanded=!_compactMini;
+        Button detail=null!;
+        Action? refreshDetails=null;
+        void Expand(Control view)
+        {
+            if(!_animationsEnabled || !_app.Settings.OrbitMotion || !mini.IsVisible)return;
+            view.Transitions=null;
+            view.Opacity=.55;
+            view.Transitions=new Avalonia.Animation.Transitions {
+                new Avalonia.Animation.DoubleTransition {Property=OpacityProperty,Duration=TimeSpan.FromMilliseconds(160)}
+            };
+            view.Opacity=1;
+        }
+        detail=Make(expanded?"Скрыть статистику":"Показать статистику",()=>{
+            expanded=!expanded;
+            detail.Content=expanded?"Скрыть статистику":"Показать статистику";
+            metrics.IsVisible=expanded;
+            if(expanded)Expand(metrics);
+            refreshDetails?.Invoke();
+        });
+        panel.Children.Add(detail);
         panel.Children.Add(metrics);
         var downLine=new Polyline { Stroke=Res("AccTextBrush"), StrokeThickness=1.65, IsHitTestVisible=false };
         var upLine=new Polyline { Stroke=Res("UpBrush"), StrokeThickness=1.55, IsHitTestVisible=false };
@@ -186,7 +207,9 @@ public partial class MainWindow
         var rates=new MiniRates();
         bool hadSamples=false;
         void MiniTraffic(bool connected,string? link){
-            graph.IsVisible=connected && !_compactMini;
+            bool opening=connected && expanded && !graph.IsVisible;
+            graph.IsVisible=connected && expanded;
+            if(opening)Expand(graph);
             bool visible=graph.IsVisible && mini.IsVisible && mini.WindowState!=WindowState.Minimized;
             var (rx,tx)=visible ? _app.Vpn.Traffic() : (0L,0L);
             long now=Environment.TickCount64;
@@ -226,7 +249,7 @@ public partial class MainWindow
                     choices.Children.Add(option);
                 }
             }
-            picker.IsVisible=true;
+            picker.IsVisible=true;Expand(picker);
         });
         panel.Children.Add(server);panel.Children.Add(picker);
         var mode=Make("",()=>{
@@ -249,7 +272,7 @@ public partial class MainWindow
             pin.Content=mini.Topmost?"Закреплено":"Закрепить";pin.Foreground=Res(mini.Topmost?"AccTextBrush":"MutedBrush");
             spark.IsVisible=on && _animationsEnabled && _app.Settings.OrbitMotion && mini.IsVisible && mini.WindowState!=WindowState.Minimized;
             if(spark.IsVisible)orbitTimer.Start();else orbitTimer.Stop();
-            metrics.IsVisible=!_compactMini;
+            metrics.IsVisible=expanded;
             MiniTraffic(on,_app.Settings.Selected);
             values[0].Text=on&&s.Check.Ms>0?$"{s.Check.Ms} мс":"—";
             values[1].Text=on&&s.Check.Down>0?$"{s.Check.Down:0.#} Мбит/с":"—";
@@ -257,6 +280,7 @@ public partial class MainWindow
             server.Content=Text((s.Current?.Name??s.ServerLabel)+"  ·  "+(s.Current?.Desc??"Серверы")+"   ⌄",13);
             mode.Content=s.Modes.FirstOrDefault(m=>m.Key==s.Mode)?.Title??"Маршрут";
         }
+        refreshDetails=Update;
         var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
         timer.Tick+=(_,_)=>Update();
         mini.Content=new Border{Child=panel,BorderBrush=Res("Line2Brush"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(16)};

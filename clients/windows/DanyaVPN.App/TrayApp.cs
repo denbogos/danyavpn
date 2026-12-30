@@ -279,7 +279,7 @@ public sealed class TrayApp : IDisposable
         _testTimer.Start();
     }
 
-    public bool IsDark() => Settings.Theme == "dark" || (Settings.Theme == "auto" && Palette.SystemIsDark());
+    public bool IsDark() => Settings.Theme == "amoled" || Settings.Theme == "dark" || (Settings.Theme == "auto" && Palette.SystemIsDark());
 
     WindowsUpdate.Plan? _pending;
     WindowsUpdate.PublicRelease? _pendingPublic;

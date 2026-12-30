@@ -36,7 +36,7 @@ public static class ThemeResources
         }
     };
 
-    public static void Apply(IResourceDictionary res, bool dark)
+    public static void Apply(IResourceDictionary res, bool dark, bool amoled=false)
     {
         if (Application.Current is { } app)
             app.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
@@ -392,6 +392,12 @@ public static class ThemeResources
             res["NoteBorderBrush"] = Solid(Alpha("#8C5808", 0.30));
             res["ScrollThumbBrush"] = Solid(Alpha("#0F172A", 0.18));
             res["BadgeBgBrush"] = Solid(Alpha("#0F9A6A", 0.10));
+        }
+        if (dark && amoled)
+        {
+            res["BgColor"]=Colors.Black;
+            res["BgBrush"]=Brushes.Black;
+            res["Blob1Brush"]=res["Blob2Brush"]=res["Blob3Brush"]=Brushes.Transparent;
         }
     }
 }

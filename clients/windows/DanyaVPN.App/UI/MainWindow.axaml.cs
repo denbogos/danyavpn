@@ -194,13 +194,21 @@ public partial class MainWindow : Window
 
         _stars.Tick += (_,_) => PositionStars();
         InitAtlas();
+        LensGlint.Opacity=.7;
+        PwBtn.PointerEntered+=(_,_)=>{
+            if(!CanAnimate || !_app.Settings.OrbitMotion || !_app.Settings.GlowEnabled)return;
+            LensGlint.Transitions ??= new Transitions { new DoubleTransition {
+                Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(160), Easing=new CubicEaseOut()
+            }};
+            LensGlint.Opacity=1;
+        };
         PwBtn.PointerMoved += (_,e) => {
-            if (!GlassLens.IsVisible || !CanAnimate || !_app.Settings.OrbitMotion) return;
+            if (!GlassLens.IsVisible || !CanAnimate || !_app.Settings.OrbitMotion || !_app.Settings.GlowEnabled) return;
             var p=e.GetPosition(PwBtn);
             Canvas.SetLeft(LensGlint, 13 + Math.Clamp((p.X-46)/7,-6,6));
             Canvas.SetTop(LensGlint, 7 + Math.Clamp((p.Y-46)/14,-3,3));
         };
-        PwBtn.PointerExited += (_,_) => { Canvas.SetLeft(LensGlint,13); Canvas.SetTop(LensGlint,7); };
+        PwBtn.PointerExited += (_,_) => { LensGlint.Opacity=.7; Canvas.SetLeft(LensGlint,13); Canvas.SetTop(LensGlint,7); };
         _tickTimer.Tick += (_, _) => {
             if (_app.Vpn.TestSocksPort > 0 && _state is { Test: false }) return;
             PushTick(_app.TickForUi());
@@ -489,7 +497,7 @@ public partial class MainWindow : Window
     {
         var dark = _app.IsDark();
         if (Application.Current is { } app)
-            ThemeResources.Apply(app.Resources, dark);
+            ThemeResources.Apply(app.Resources, dark, _app.Settings.Theme=="amoled");
         if (TryGetPlatformHandle()?.Handle is { } hwnd && hwnd != IntPtr.Zero)
             Gfx.DarkTitleBar(hwnd, dark);
         Push(_app.StateForUi());
@@ -546,7 +554,7 @@ public partial class MainWindow : Window
         }
         _state = state ?? _app.StateForUi();
         if (Application.Current is { } app)
-            ThemeResources.Apply(app.Resources, _state.Dark);
+            ThemeResources.Apply(app.Resources, _state.Dark, _state.Theme=="amoled");
         if (TryGetPlatformHandle()?.Handle is { } hwnd && hwnd != IntPtr.Zero)
             Gfx.DarkTitleBar(hwnd, _state.Dark);
         Render(_state);
@@ -781,7 +789,16 @@ public partial class MainWindow : Window
         // Размер кнопки питания (меньше в тестовом прокси-режиме)
         PwWrap.Width = 232;
         PwWrap.Height = proxyMode ? 125 : 140;
-        Orbit.Opacity = on && s.Health.State == "Ok" ? 1 : wait ? 0.68 : 0.20;
+        bool recovery=wait || (on && s.Health.State=="Failed");
+        Orbit.Opacity = recovery ? .94 : on ? 1 : .2;
+        foreach (var ring in Orbit.Children.OfType<Ellipse>().Take(2))
+        {
+            if(CanAnimate && _app.Settings.OrbitMotion)
+                ring.Transitions ??=new Transitions {new BrushTransition { Property=Shape.StrokeProperty,Duration=TimeSpan.FromMilliseconds(260)}};
+            else ring.Transitions=null;
+            ring.Stroke=Res(recovery?"WarnBrush":"AccBrush");
+        }
+        StarA.Background=StarB.Background=Res(recovery?"WarnBrush":"AccBrush");
         SyncOrbit();
         double pwSize = proxyMode ? 76 : 92;
         var pwRadius = new CornerRadius(proxyMode ? 38 : 46);
@@ -1040,6 +1057,7 @@ public partial class MainWindow : Window
         return column;
     }
 
+    bool _wasMeasuring;
     void RenderSmartTiles(UiState s)
     {
         var via = s.Test ? "прокси" : "VPN";
@@ -1054,8 +1072,10 @@ public partial class MainWindow : Window
         }
         Value(_latValTb,_latUnitTb,_lastLatTarget>0?_lastLatTarget:-1,_latBusy);
         if (!_latBusy && _latValTb!=null) _latValTb.Opacity=1;
-        ToolTip.SetTip(LatencyTileBtn, $"Задержка через {via}\nНажмите для повторного замера");
+        ToolTip.SetTip(LatencyTileBtn, $"Задержка через {via}\nНажмите для замера и графика за минуту");
         bool busy=s.Check.Speeding, receive=busy && s.Check.Phase!=2, send=busy && !receive;
+        if(_wasMeasuring && !busy && (s.Check.Down>=0 || s.Check.Up>=0)) Reveal(SpeedTileBtn);
+        _wasMeasuring=busy;
         Illuminate(_downLight,receive);
         Illuminate(_upLight,send);
         Value(_downValTb,_downUnitTb,s.Check.Down,receive);
@@ -1067,7 +1087,7 @@ public partial class MainWindow : Window
     {
         double w = grid.Bounds.Width;
         if (w <= 0) return;
-        double x = index * (w / 3.0);
+        double x = index * (w / grid.ColumnDefinitions.Count);
         var target = TransformOperations.Parse($"translateX({x.ToString("0.##", CultureInfo.InvariantCulture)}px)");
         if (!animate)
         {
@@ -1119,11 +1139,23 @@ public partial class MainWindow : Window
         if (ModesGrid.Bounds.Width > 0) _modeThumbPlaced = true;
     }
 
+    void PreviewTheme(string key)
+    {
+        bool black=key=="amoled";
+        bool dark=black || key=="dark" || key=="auto" && Palette.SystemIsDark();
+        SampleName.Text=key switch { "dark"=>"Тёмная","light"=>"Светлая","amoled"=>"AMOLED",_=>"Как в Windows" };
+        ThemeSample.Background=black?Brushes.Black:new SolidColorBrush(Color.Parse(dark?"#0C111B":"#E9EFF6"));
+        SampleCard.Background=new SolidColorBrush(Color.Parse(dark?"#19252D":"#FFFFFF"));
+        SampleName.Foreground=SampleText.Foreground=dark?Brushes.White:Brushes.Black;
+        SampleDot.Fill=new SolidColorBrush(Color.Parse(dark?"#42E4B2":"#08775C"));
+    }
+
     void RenderThemeSeg(UiState s)
     {
+        if (!_themeBtns.Any(t=>t.Btn.IsPointerOver)) PreviewTheme(s.Theme);
         if (_themeBtns.Count == 0)
         {
-            (string Key, string Label)[] themes = [("auto", "Как в Windows"), ("dark", "Тёмная"), ("light", "Светлая")];
+            (string Key, string Label)[] themes = [("auto", "Авто"), ("dark", "Тёмная"), ("amoled","AMOLED"), ("light", "Светлая")];
             for (int i = 0; i < themes.Length; i++)
             {
                 var (k, label) = themes[i];
@@ -1131,6 +1163,12 @@ public partial class MainWindow : Window
                 btn.Classes.Add("segBtn");
                 btn.Click += (_, _) => _app.Command("setTheme", new JsonObject { ["v"] = k });
                 Grid.SetColumn(btn, i);
+                btn.FontSize=12;
+                btn.Padding=new Thickness(2,7);
+                btn.PointerEntered+=(_,_)=>PreviewTheme(k);
+                btn.PointerExited+=(_,_)=>PreviewTheme(_app.Settings.Theme);
+                btn.GotFocus+=(_,_)=>PreviewTheme(k);
+                btn.LostFocus+=(_,_)=>PreviewTheme(_app.Settings.Theme);
                 ThemeGrid.Children.Add(btn);
                 _themeBtns.Add((k, btn));
             }
@@ -1636,9 +1674,28 @@ public partial class MainWindow : Window
 
     void TriggerFlagPop(ServerRowView rv)
     {
-        if (!CanAnimate) return;
+        if (!CanAnimate || !_app.Settings.OrbitMotion) return;
+        if (rv.Btn.Content is Grid grid && _lastSelectedLink!=null &&
+            _groupViews.TryGetValue(rv.LatestGroup.Id,out var group) &&
+            group.Rows.TryGetValue(_lastSelectedLink,out var last) && last.Btn.IsVisible &&
+            last.Btn.TranslatePoint(default,rv.Btn) is Point delta && Math.Abs(delta.Y) is >1 and <250)
+        {
+            var slide=new Border{CornerRadius=new CornerRadius(10),Margin=new Thickness(-6,-4),
+                Background=Res("HoverBrush"),IsHitTestVisible=false,Opacity=.9};
+            Grid.SetColumnSpan(slide,5);
+            grid.Children.Insert(0,slide);
+            slide.RenderTransform=TransformOperations.Parse($"translateY({delta.Y.ToString(CultureInfo.InvariantCulture)}px)");
+            slide.Transitions=new Transitions {
+                new TransformOperationsTransition{Property=RenderTransformProperty,Duration=TimeSpan.FromMilliseconds(180),Easing=new CubicEaseOut()},
+                new DoubleTransition{Property=OpacityProperty,Duration=TimeSpan.FromMilliseconds(220)}
+            };
+            slide.RenderTransform=TransformOperations.Parse("translateY(0px)");
+            slide.Opacity=0;
+            DispatcherTimer.RunOnce(()=>grid.Children.Remove(slide),TimeSpan.FromMilliseconds(240));
+        }
+        Reveal(rv.Btn);
         int gen = ++rv.FlagPopGen;
-        rv.Flag.RenderTransform = TransformOperations.Parse("scale(1.20)");
+        rv.Flag.RenderTransform = TransformOperations.Parse("scale(1.07)");
         DispatcherTimer.RunOnce(() =>
         {
             if (gen != rv.FlagPopGen) return;
@@ -2159,7 +2216,14 @@ public partial class MainWindow : Window
 
     void OnAddBtnClick(object? s, RoutedEventArgs e) => OpenDlg("add");
     void OnToggleClick(object? s, RoutedEventArgs e) => _app.Command("toggle");
-    void OnCheckClick(object? s, RoutedEventArgs e) => _app.Command("check");
+    void OnCheckClick(object? s, RoutedEventArgs e)
+    {
+        _pendingProbe?.Cancel();
+        _lastProbe=Environment.TickCount64;
+        _receive=false;
+        SetGraph(true);
+        _app.Command("check");
+    }
     void OnSpeedClick(object? s, RoutedEventArgs e) => _app.Command("speed");
     void OnPingAllClick(object? s, RoutedEventArgs e) => CheckVisible();
     void OnRouteInfoClick(object? s, RoutedEventArgs e) => ShowRouteInfoDialog();

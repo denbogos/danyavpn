@@ -632,13 +632,13 @@
                 <Grid ColumnDefinitions="*,14,Auto" Margin="14,12">
                   <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                     <TextBlock Text="Тема" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
-                    <TextBlock Text="Внешний вид окна" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+                    <TextBlock Text="Окно" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
                   </StackPanel>
-                  <Border Grid.Column="2" CornerRadius="14" Padding="3" Width="280"
+                  <Border Grid.Column="2" CornerRadius="14" Padding="3" Width="305"
                           Background="{DynamicResource SegBgBrush}"
                           BorderThickness="0"
                           VerticalAlignment="Center">
-                    <Grid x:Name="ThemeGrid" ColumnDefinitions="*,*,*">
+                    <Grid x:Name="ThemeGrid" ColumnDefinitions="*,*,*,*">
                       <Border x:Name="ThemeThumb" Grid.Column="0" CornerRadius="11"
                               Background="{DynamicResource SegActiveBgBrush}"
                               BoxShadow="{DynamicResource SegActiveShadow}"
@@ -655,6 +655,15 @@
                   </Border>
                 </Grid>
                 <Border Height="1" Background="{DynamicResource LineBrush}" />
+            <Border Name="ThemeSample" Margin="12,4,12,10" CornerRadius="12" Padding="12,9" BorderThickness="1" BorderBrush="{DynamicResource Line2Brush}">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <Ellipse Name="SampleDot" Width="10" Height="10" Margin="0,0,9,0"/>
+                <TextBlock Name="SampleName" Grid.Column="1" FontSize="13" VerticalAlignment="Center"/>
+                <Border Name="SampleCard" Grid.Column="2" CornerRadius="8" Padding="9,4">
+                  <TextBlock Name="SampleText" Text="DanyaVPN" FontSize="12" FontWeight="SemiBold"/>
+                </Border>
+              </Grid>
+            </Border>
             <Button Classes="setRowBtn" AutomationProperties.Name="Свечение кнопки и маршрута" Click="OnGlow"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Свечение кнопки и маршрута" Foreground="{DynamicResource TextBrush}"/><Border Name="TgGlow" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgGlowKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
             <Button Classes="setRowBtn" Click="OnMotion"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Анимация орбит и маршрута" Foreground="{DynamicResource TextBrush}"/><Border Name="TgMotion" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgMotionKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
 <Button Classes="setRowBtn" Click="OnCompact"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Компактная мини-панель" Foreground="{DynamicResource TextBrush}"/><Border Name="TgCompact" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgCompactKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>

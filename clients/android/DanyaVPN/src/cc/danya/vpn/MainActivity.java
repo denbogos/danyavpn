@@ -329,6 +329,88 @@ public final class MainActivity extends Activity {
         ((Dialog) sheet(status.getText().toString(), details, true)[0]).show();
     }
 
+    // Keep only successful observations from this connection, without scheduling traffic.
+    private final java.util.ArrayDeque<Long> delaySamples=new java.util.ArrayDeque<>();
+    private long sampleSession=-1, sampleAt;
+    private void observeDelay(long session,long at,long ms,boolean ok) {
+        if (sampleSession!=session) { delaySamples.clear();sampleSession=session;sampleAt=0; }
+        if (ok && ms>0 && at>sampleAt) {
+            if(delaySamples.size()>=24)delaySamples.removeFirst();
+            delaySamples.addLast(ms);
+            sampleAt=at;
+        }
+    }
+
+    private void showDelayHistory() {
+        if (DanyaVpnService.state!=DanyaVpnService.State.ON) return;
+        long session=DanyaVpnService.since;
+        observeDelay(session,DanyaVpnService.checkedAt,DanyaVpnService.checkMs,DanyaVpnService.health==DanyaVpnService.Health.OK);
+        Long[] values=delaySamples.toArray(new Long[0]);
+        long min=Long.MAX_VALUE,max=0;
+        for(long n:values){min=Math.min(n,min);max=Math.max(n,max);}
+        String info=values.length==0?"Пока нет успешных замеров":
+            "Последний замер · "+values[values.length-1]+" мс"+(values.length>1?"\nДиапазон на графике · "+min+"–"+max+" мс":"");
+        Object[] panel=sheet("Задержка VPN",info,true);
+        Dialog dialog=(Dialog)panel[0];
+        LinearLayout box=(LinearLayout)panel[1];
+        if(values.length>0){
+            LinearLayout bars=new LinearLayout(this);
+            bars.setGravity(Gravity.BOTTOM);
+            for(long n:values){
+                View bar=new View(this);
+                GradientDrawable paint=new GradientDrawable();
+                paint.setColor(msColor(n));paint.setCornerRadius(dp(3));bar.setBackground(paint);
+                LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(5+51f*n/max),1);
+                p.leftMargin=dp(2);p.rightMargin=dp(2);bars.addView(bar,p);
+            }
+            bars.setWeightSum(Math.max(12,values.length));
+            box.addView(bars,lp(MATCH,dp(60),12));
+            box.addView(text("Успешные замеры · "+values.length+" / 24",12,cMuted,fRegular),lp(MATCH,WRAP,6));
+        }
+        box.addView(sheetItem("latency","Измерить ещё раз",null,false,true,v->{
+            dialog.dismiss();
+            if(DanyaVpnService.since==session)requestLatency();
+        }));
+        dialog.show();
+    }
+
+    private final class ServerList extends LinearLayout {
+        float startX,startY;
+        boolean swipe;
+        ServerList(){super(MainActivity.this);}
+        @Override public boolean onInterceptTouchEvent(MotionEvent e){
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
+                startX=e.getX();startY=e.getY();swipe=false;
+            }else if(e.getActionMasked()==MotionEvent.ACTION_MOVE && e.getPointerCount()==1 && query.isEmpty()){
+                float dx=Math.abs(e.getX()-startX),dy=Math.abs(e.getY()-startY);
+                if(dx>dp(18) && dx>dy*1.6f && startY>dp(58) && prefs.groupOrder().size()>1){
+                    swipe=true;getParent().requestDisallowInterceptTouchEvent(true);return true;
+                }
+            }
+            return super.onInterceptTouchEvent(e);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e){
+            if(!swipe)return super.onTouchEvent(e);
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL){
+                swipe=false;getParent().requestDisallowInterceptTouchEvent(false);
+                float dx=e.getX()-startX;
+                if(action==MotionEvent.ACTION_UP && Math.abs(dx)>dp(55) && Math.abs(dx)>Math.abs(e.getY()-startY)*1.5f){
+                    List<String> groups=new ArrayList<>(prefs.groupOrder());
+                    int i=groups.indexOf(viewedGroup),next=i+(dx<0?1:-1);
+                    if(i>=0 && next>=0 && next<groups.size()){
+                        viewedGroup=groups.get(next);fillServers();
+                        if(effectsAllowed()){
+                            animate().cancel();setAlpha(.78f);setTranslationX(dp(10)*(dx<0?1:-1));
+                            animate().translationX(0).alpha(1).setDuration(160).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
     private void pingVisible() {
         if (!query.isEmpty() || viewedGroup == null) { pingAll(); return; }
         Prefs.Sub sub = findSub(viewedGroup);
@@ -724,7 +806,7 @@ public final class MainActivity extends Activity {
         heroCard.setPadding(dp(14), dp(6), dp(14), dp(10));
         if (power != null) power.setVisible(false);
         power = new PowerButton(this);
-        power.setOnClickListener(v -> {feedback(v);toggle();});
+        power.setOnClickListener(v -> {if(jade().getBoolean("touch",true) && interactivePower())v.performHapticFeedback(android.os.Build.VERSION.SDK_INT>=27?android.view.HapticFeedbackConstants.VIRTUAL_KEY_RELEASE:android.view.HapticFeedbackConstants.CLOCK_TICK);toggle();});
         heroCard.addView(power, new LinearLayout.LayoutParams(dp(228), dp(154)));
         heroWrap.addView(heroCard, new FrameLayout.LayoutParams(MATCH, WRAP));
         if (rimSweep != null) rimSweep.stop();
@@ -774,7 +856,8 @@ public final class MainActivity extends Activity {
         latencyAction.setGravity(Gravity.CENTER);
         latencyAction.setMinimumWidth(dp(68));
         latencyAction.setMinimumHeight(dp(44));
-        latencyAction.setOnClickListener(v -> requestLatency());
+        latencyAction.setOnClickListener(v -> showDelayHistory());
+        latencyAction.setOnLongClickListener(v -> {requestLatency();return true;});
         latencyAction.setFocusable(true);
         metricsSummaryRow.addView(latencyAction);
         summaryDot = new View(this);
@@ -813,7 +896,8 @@ public final class MainActivity extends Activity {
         latTile.setGravity(Gravity.CENTER_VERTICAL);
         latTile.setClickable(true);
         latTile.setFocusable(true);
-        latTile.setOnClickListener(v -> requestLatency());
+        latTile.setOnClickListener(v -> showDelayHistory());
+        latTile.setOnLongClickListener(v -> {requestLatency();return true;});
         LinearLayout latTop = new LinearLayout(this);
         latTop.setGravity(Gravity.CENTER);
         latDot = new View(this);
@@ -1013,7 +1097,7 @@ public final class MainActivity extends Activity {
         searchRow.addView(chip("sort", "По задержке", prefs.sortByPing(), v -> { prefs.sortByPing(!prefs.sortByPing()); sortSnapshot = null; build(); }));
         root.addView(searchRow, lp(MATCH, WRAP, 8));
 
-        serverBox = new LinearLayout(this);
+        serverBox = new ServerList();
         serverBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(serverBox, lp(MATCH, WRAP, 6));
 
@@ -1241,6 +1325,7 @@ public final class MainActivity extends Activity {
             cancelMetricAnims();
         } else {
             long checkMs = DanyaVpnService.checkMs;
+            observeDelay(DanyaVpnService.since,DanyaVpnService.checkedAt,checkMs,DanyaVpnService.health==DanyaVpnService.Health.OK);
             boolean freshProbe=probeNote.startsWith("VPN ·");
             boolean checking = probing || DanyaVpnService.health == DanyaVpnService.Health.CHECKING;
             boolean failed = DanyaVpnService.health == DanyaVpnService.Health.FAILED;
@@ -1248,8 +1333,8 @@ public final class MainActivity extends Activity {
             if (summaryDot.getBackground() instanceof GradientDrawable) ((GradientDrawable) summaryDot.getBackground()).setColor(dotCol);
             metricValue(summaryLatTb,!failed && checkMs>0 ? checkMs+NB+"мс" : checking ? "…" : "—");
             summaryLatTb.setTextColor(probing || freshProbe ? cAccentText : checkMs > 0 ? cText : cMuted);
-            ((View)summaryLatTb.getParent()).setContentDescription("Проверить задержку VPN, "+summaryLatTb.getText());
-            ((View)latDot.getParent().getParent()).setContentDescription("Проверить задержку VPN, "+summaryLatTb.getText());
+            ((View)summaryLatTb.getParent()).setContentDescription("История задержки VPN, "+summaryLatTb.getText());
+            ((View)latDot.getParent().getParent()).setContentDescription("История задержки VPN, "+summaryLatTb.getText());
             metricsSummaryRow.setVisibility(metricsExpanded ? View.GONE : View.VISIBLE);
             metricsPanel.setVisibility(metricsExpanded ? View.VISIBLE : View.GONE);
 
@@ -2056,6 +2141,35 @@ public final class MainActivity extends Activity {
     }
 
     /** Нижняя панель: ручка, заголовок, подпись. Возвращает {Dialog, LinearLayout}. */
+    private void dragSheet(Dialog d,LinearLayout box) {
+        box.setOnTouchListener(new View.OnTouchListener(){
+            float origin;
+            public boolean onTouch(View v,MotionEvent e){
+                View panel=d.getWindow().getDecorView();
+                int action=e.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN){
+                    panel.animate().cancel();origin=e.getRawY()-panel.getTranslationY();
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                float dy=Math.max(0,e.getRawY()-origin);
+                if(action==MotionEvent.ACTION_MOVE && effectsAllowedForSheet())panel.setTranslationY(dy);
+                if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL){
+                    v.getParent().requestDisallowInterceptTouchEvent(false);
+                    boolean close=action==MotionEvent.ACTION_UP && dy>Math.min(dp(98),panel.getHeight()*.25f);
+                    if(!effectsAllowedForSheet()){panel.setTranslationY(0);if(close)d.dismiss();}
+                    else panel.animate().translationY(close?panel.getHeight():0).alpha(1f).setDuration(160)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f))
+                        .withEndAction(()->{if(close && d.isShowing())d.dismiss();}).start();
+                }
+                return true;
+            }
+        });
+    }
+    private boolean effectsAllowedForSheet(){
+        PowerManager pm=getSystemService(PowerManager.class);
+        return foreground && orbitMotion && animatorsEnabled() && (pm==null || (pm.isInteractive() && !pm.isPowerSaveMode()));
+    }
+
     private Object[] sheet(String title, String info) {
         return sheet(title, info, false);
     }
@@ -2097,13 +2211,7 @@ public final class MainActivity extends Activity {
             box.addView(heading, lp(WRAP, WRAP, 14));
         }
         if (info != null) box.addView(text(info, 13, cMuted, fRegular), lp(WRAP, WRAP, 5)); // подпись, не пункт
-        // Свайп вниз по панели — закрыть
-        final float[] y0 = {0};
-        box.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) y0[0] = e.getRawY();
-            else if (e.getActionMasked() == MotionEvent.ACTION_UP && e.getRawY() - y0[0] > dp(80)) { d.dismiss(); return true; }
-            return true;
-        });
+        dragSheet(d,box);
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
         d.setContentView(sv);
@@ -2213,7 +2321,14 @@ public final class MainActivity extends Activity {
     private View serverRow(Prefs.Server s, boolean sel, Long ms, boolean fav, boolean isOwn) {
         FrameLayout wrap = new FrameLayout(this);
         wrap.setMinimumHeight(dp(52));
-        if (sel) wrap.setBackgroundColor(dark ? 0x09FFFFFF : 0x06000000);
+        if (sel) {
+            int fill=dark ? 0x10FFFFFF : 0x0B000000;
+            wrap.setBackgroundColor(fill);
+            if(animateSelection && effectsAllowed()){
+                android.animation.ObjectAnimator tint=android.animation.ObjectAnimator.ofArgb(wrap,"backgroundColor",dark?0x28FFFFFF:0x20000000,fill);
+                tint.setDuration(190);tint.start();
+            }
+        }
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(12), dp(8), dp(10), dp(8));
@@ -2296,7 +2411,9 @@ public final class MainActivity extends Activity {
     }
 
     /** Смена сервера: старые результаты замеров относились к прежнему — сбрасываем. */
+    private boolean animateSelection;
     private void afterSelect() {
+        animateSelection=effectsAllowed();
         cancelMetricsAutoHide();
         metricsExpanded = false;
         speedDown = -1; speedUp = -1; lastCheck = ""; speedNote = "";
@@ -2306,6 +2423,7 @@ public final class MainActivity extends Activity {
             if (rimSweep != null && effectsAllowed()) rimSweep.play();
         }
         fillServers();
+        animateSelection=false;
         render();
         DanyaVpnService.restartIfRunning(this);
     }
@@ -2456,13 +2574,7 @@ public final class MainActivity extends Activity {
             d.dismiss();
             openImportFile();
         }));
-        // Свайп вниз по панели — закрыть
-        final float[] y0 = {0};
-        box.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) y0[0] = e.getRawY();
-            else if (e.getActionMasked() == MotionEvent.ACTION_UP && e.getRawY() - y0[0] > dp(80)) { d.dismiss(); return true; }
-            return true;
-        });
+        dragSheet(d,box);
         d.setContentView(box);
         Window w = d.getWindow();
         if (w != null) {
@@ -2664,8 +2776,10 @@ public final class MainActivity extends Activity {
 
     private void beginHeroTransition() {
         if (!effectsAllowed() || heroWrap == null || !(heroWrap.getParent() instanceof ViewGroup)) return;
-        AutoTransition tr = new AutoTransition();
-        tr.setDuration(240);
+        android.transition.TransitionSet tr=new android.transition.TransitionSet();
+        tr.addTransition(new android.transition.ChangeBounds()).addTransition(new android.transition.Fade());
+        tr.setDuration(190);
+        tr.setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f));
         if (modeWrap != null) tr.excludeChildren(modeWrap, true);
         if (modeWrap != null) tr.excludeTarget(modeWrap, true);
         if (modeThumb != null) tr.excludeTarget(modeThumb, true);
@@ -3872,6 +3986,14 @@ public final class MainActivity extends Activity {
                 animate().cancel(); setScaleX(1f); setScaleY(1f);
             }
         }
+        private float recoveryMix;
+        private boolean recovering() {
+            return DanyaVpnService.state == DanyaVpnService.State.CONNECTING ||
+                (DanyaVpnService.state == DanyaVpnService.State.ON && DanyaVpnService.health == DanyaVpnService.Health.FAILED);
+        }
+        private int warm(int rgb,float t){
+            return Color.rgb((int)(Color.red(rgb)*(1-t)+244*t),(int)(Color.green(rgb)*(1-t)+172*t),(int)(Color.blue(rgb)*(1-t)+57*t)) & 0xFFFFFF;
+        }
         private void stepAndInvalidate() {
             long now = android.os.SystemClock.uptimeMillis();
             float dt = lastTickMs == 0L ? 0.016f : Math.min(0.05f, Math.max(0.001f, (now - lastTickMs) / 1000f));
@@ -3881,12 +4003,13 @@ public final class MainActivity extends Activity {
             boolean on = st == DanyaVpnService.State.ON, wait = st == DanyaVpnService.State.CONNECTING;
             float targetIntensity = on ? 1.0f : wait ? 0.82f : 0.22f;
             float targetScale = wait ? 0.82f : on ? 1.0f : 0.94f;
-            float baseSpeed = wait ? 3.35f : on ? 1.0f : 0.28f;
+            recoveryMix += ((recovering()?1f:0f)-recoveryMix)*(1f-(float)Math.exp(-dt*9));
+            float baseSpeed = wait ? 2.45f : on ? .92f : .28f;
             float lerp = (float) (1.0 - Math.exp(-dt * 4.5));
 
             intensity += (targetIntensity - intensity) * lerp;
             scale += (targetScale - scale) * lerp;
-            speedMult += (baseSpeed + boost - speedMult) * (float)(1.0 - Math.exp(-dt * (wait ? 6.0 : 3.2)));
+            speedMult += (baseSpeed + boost - speedMult) * (float)(1.0 - Math.exp(-dt * (wait ? 4.8 : 2.9)));
             boost = Math.max(0f, boost - dt * 1.4f);
             flash = Math.max(0f, flash - dt * 1.8f);
             time += dt * speedMult;
@@ -3956,7 +4079,10 @@ public final class MainActivity extends Activity {
             float cx = w / 2f, cy = h / 2f, r = btnR;
             int accRgb = dark ? 0x3DE4AF : 0x0F9A6A;
             int coreRgb = dark ? 0xC8FFEC : 0x0B7A53;
-            int lineRgb = dark ? 0xD2EBE4 : 0x0F6C4E;
+            float amber = scheduled ? recoveryMix : (recovering()?1f:0f);
+            accRgb=warm(accRgb,amber);
+            coreRgb=warm(coreRgb,amber);
+            int lineRgb = warm(dark ? 0xD2EBE4 : 0x0F6C4E,amber);
             float breathe = 0.92f + (float) Math.sin(time * 1.7) * 0.08f;
 
             // 1. Дышащий центральный ореол
@@ -4127,8 +4253,8 @@ public final class MainActivity extends Activity {
         @Override public void setPressed(boolean p) {
             super.setPressed(p);
             if (canMove()) {
-                animate().scaleX(p ? 0.92f : 1f).scaleY(p ? 0.92f : 1f)
-                        .setDuration(p ? 90 : 220)
+                animate().scaleX(p ? 0.955f : 1f).scaleY(p ? 0.955f : 1f)
+                        .setDuration(p ? 75 : 160)
                         .setInterpolator(p ? new android.view.animation.DecelerateInterpolator(2f)
                                 : new android.view.animation.DecelerateInterpolator(1.7f))
                         .start();

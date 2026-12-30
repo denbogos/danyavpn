@@ -130,9 +130,9 @@ public partial class MainWindow
     {
         if(!AtlasButton.IsVisible || !AtlasTarget.IsVisible || !PlotCard.IsVisible)return;
         long now=Environment.TickCount64;
-        double f=_stars.IsEnabled?Math.Clamp((now-_routeStart)/820d,0,1):1;
-        double k=f*f*(3-2*f);
-        if(_pin!=_dest)PlacePin(f>=1?_dest:new Point(_from.X+(_dest.X-_from.X)*k,_from.Y+(_dest.Y-_from.Y)*k));
+        double f=_stars.IsEnabled && CanAnimate && _app.Settings.OrbitMotion?Math.Clamp((now-_routeStart)/540d,0,1):1;
+        double k=f*f*f*(10+f*(-15+6*f));
+        if(_pin!=_dest)PlacePin(f>=1?_dest:new Point(_from.X+(_dest.X-_from.X)*k,_from.Y+(_dest.Y-_from.Y)*k-Math.Min(10,Math.Abs(_dest.X-_from.X)*.12)*4*k*(1-k)));
         if(!AtlasLight.IsVisible)return;
         double t=(now%3800)/3800d,u=1-t;
         AtlasLight.Opacity=Math.Min(1,Math.Min(t,u)*10);
