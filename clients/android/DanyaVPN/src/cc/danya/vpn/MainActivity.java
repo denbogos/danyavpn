@@ -123,7 +123,7 @@ public final class MainActivity extends Activity {
     private final Runnable refresh = this::render;
     /** Раз в секунду обновляем только время в сети и трафик — список не трогаем. */
     private final Runnable tick = new Runnable() {
-        @Override public void run() { renderTick(); ui.postDelayed(this, 1000); }
+        @Override public void run() { updateMotionPolicy(); renderTick(); ui.postDelayed(this, 1000); }
     };
 
     // Результаты замеров (живут, пока открыт процесс)
@@ -228,9 +228,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        foreground=true;
+        updateMotionPolicy();
         DanyaVpnService.listeners.add(refresh);
         if (power != null) power.setVisible(true);
-        if (spdShimmer != null) spdShimmer.setRunning(DanyaVpnService.state == DanyaVpnService.State.ON && speeding);
+        if (spdShimmer != null) spdShimmer.setRunning(DanyaVpnService.state == DanyaVpnService.State.ON && speeding && effectsAllowed());
         if (pillPulseAnim != null && DanyaVpnService.state == DanyaVpnService.State.ON && animatorsEnabled()) {
             if (!pillPulseAnim.isStarted()) pillPulseAnim.start();
             else if (pillPulseAnim.isPaused()) pillPulseAnim.resume();
@@ -245,6 +247,8 @@ public final class MainActivity extends Activity {
 
     /** В фоне — никаких обновлений интерфейса и анимаций; VPN при этом работает в своём процессе. */
     @Override protected void onPause() {
+        foreground=false;
+        updateMotionPolicy();
         super.onPause();
         DanyaVpnService.listeners.remove(refresh);
         if (power != null) power.setVisible(false);
@@ -326,12 +330,13 @@ public final class MainActivity extends Activity {
                     View cardView = serverBox.getChildAt(0);
                     if (cardView instanceof ViewGroup) {
                         ViewGroup group = (ViewGroup) cardView;
-                        for (int index=2;index<Math.min(9,group.getChildCount());index++) {
+                        for (int index=2;index<Math.min(9,group.getChildCount()-2);index++) {
                             View row=group.getChildAt(index);
-                            row.setTranslationX(dp(12)*direction);
+                            row.animate().cancel();
+                            row.setTranslationX(dp(9)*direction);
                             row.setAlpha(.65f);
                             row.animate().alpha(1f).translationX(0).setDuration(180)
-                                .setStartDelay((index-2)*12L)
+                                .setStartDelay((index-2)*9L)
                                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
                         }
                     }
@@ -365,12 +370,30 @@ public final class MainActivity extends Activity {
         }
         return 1;
     }
-    private boolean effectsAllowed(){
+    private boolean foreground;
+    private boolean lastMotionAllowed;
+    private boolean interactivePower(){
         PowerManager pm=getSystemService(PowerManager.class);
-        return orbitMotion && animatorsEnabled() && hasWindowFocus() && (pm==null || (!pm.isPowerSaveMode() && pm.isInteractive()));
+        return foreground && hasWindowFocus() && (pm==null || (!pm.isPowerSaveMode() && pm.isInteractive()));
+    }
+    private void updateMotionPolicy(){
+        boolean allowed=effectsAllowed();
+        if (allowed==lastMotionAllowed) return;
+        lastMotionAllowed=allowed;
+        if (power!=null) power.syncAnimation();
+        if (!allowed && rimSweep!=null) rimSweep.stop();
+        if (spdShimmer!=null) spdShimmer.setRunning(allowed && speeding && DanyaVpnService.state==DanyaVpnService.State.ON);
+        syncPingSpin(allowed && pinging);
+    }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        updateMotionPolicy();
+    }
+    private boolean effectsAllowed(){
+        return orbitMotion && animatorsEnabled() && interactivePower();
     }
     private void feedback(View target){
-        if(jade().getBoolean("touch",true) && effectsAllowed())
+        if(jade().getBoolean("touch",true) && interactivePower())
             target.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
     }
     private CharSequence traffic(String label,String value){
@@ -1106,10 +1129,10 @@ public final class MainActivity extends Activity {
         power.invalidate();
         power.setContentDescription(on ? "Выключить VPN" : wait ? "Отменить подключение" : "Включить VPN");
         if (lastRenderedState != null && lastRenderedState != DanyaVpnService.State.ON && st == DanyaVpnService.State.ON) {
-            if (rimSweep != null) rimSweep.play();
+            if (rimSweep != null && effectsAllowed()) rimSweep.play();
         }
         lastRenderedState = st;
-        if (spdShimmer != null) spdShimmer.setRunning(on && speeding);
+        if (spdShimmer != null) spdShimmer.setRunning(on && speeding && effectsAllowed());
         syncPillPulse(false);
         if (splitPill != null) {
             boolean split = !"full".equals(prefs.mode());
@@ -1353,7 +1376,7 @@ public final class MainActivity extends Activity {
 
     private void syncPingSpin(boolean run) {
         if (pingBtnIco == null) return;
-        if (!run || !animatorsEnabled()) {
+        if (!run || !effectsAllowed()) {
             if (pingSpinAnim != null) { pingSpinAnim.cancel(); pingSpinAnim = null; }
             pingBtnIco.setRotation(0f);
             return;
@@ -2226,7 +2249,7 @@ public final class MainActivity extends Activity {
         if (scroll != null) scrollY = scroll.getScrollY();
         if (DanyaVpnService.state == DanyaVpnService.State.ON) {
             if (power != null) power.triggerReconnect();
-            if (rimSweep != null) rimSweep.play();
+            if (rimSweep != null && effectsAllowed()) rimSweep.play();
         }
         fillServers();
         render();
@@ -3116,6 +3139,7 @@ public final class MainActivity extends Activity {
         settingsToggle(appearance,"Движение орбит",null,orbitMotion, checked -> {
             jade().edit().putBoolean("motion",checked).apply();
             orbitMotion = checked;
+            updateMotionPolicy();
             power.syncAnimation();
         });
         settingsToggle(appearance,"Точный замер скорости","До 180 МБ за тест. Быстрый — до 35 МБ.",jade().getBoolean("precise",false),
@@ -3579,7 +3603,7 @@ public final class MainActivity extends Activity {
             removeCallbacks(frame);
             scheduled = false;
             lastTickMs = 0L;
-            flash = 0f;
+            flash = boost = 0f;
             for (int i=0;i<MAX_PULSES;i++) pulseActive[i]=false;
             syncInitialTargets();
             invalidate();

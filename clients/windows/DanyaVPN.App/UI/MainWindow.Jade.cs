@@ -74,6 +74,32 @@ public partial class MainWindow
         _compactMini=!_compactMini;
         SetToggle(TgCompact,TgCompactKnob,_compactMini);
     }
+    // Sample both counters from the same reading and never span a tunnel restart.
+    sealed class MiniRates
+    {
+        public readonly Queue<(long At,double Down,double Up)> Values=new(32);
+        public double Down {get;private set;}
+        public double Up {get;private set;}
+        long time,received,sent;
+        DateTime? session;
+        string? selected;
+        public bool Add(long now,long rx,long tx,DateTime? since,string? link){
+            long dt=now-time;
+            bool valid=since.HasValue && rx>=0 && tx>=0;
+            bool same=valid && session==since && selected==link && dt is >0 and <3000 && rx>=received && tx>=sent;
+            if(same){
+                Down=(rx-received)*.008/dt;
+                Up=(tx-sent)*.008/dt;
+                while(Values.Count>0 && now-Values.Peek().At>=30000)Values.Dequeue();
+                Values.Enqueue((now,Down,Up));
+            } else {
+                Values.Clear();Down=Up=0;
+            }
+            time=now;received=rx;sent=tx;session=valid?since:null;selected=link;
+            return same;
+        }
+    }
+
     public void ShowMini()
     {
         if(_mini!=null){_mini.Activate();return;}
@@ -131,36 +157,41 @@ public partial class MainWindow
         var metrics=new Border{CornerRadius=new CornerRadius(14),Background=Res("HoverBrush"),Padding=new Thickness(4,11),
             Child=Row("*,*,*",Metric("Задержка"),Metric("↓ Приём"),Metric("↑ Отдача"))};
         panel.Children.Add(metrics);
-        var trend = new Polyline { Stroke=Res("AccTextBrush"), StrokeThickness=1.65, IsHitTestVisible=false };
-        var chart = new Canvas { Height=36, ClipToBounds=true };
-        chart.Children.Add(trend);
-        var rateLabel=Text("Приём · 30 с",12,"MutedBrush");
-        var history=new Queue<double>();
-        var graph=new StackPanel { Spacing=3, Children={rateLabel,chart} };
+        var downLine=new Polyline { Stroke=Res("AccTextBrush"), StrokeThickness=1.65, IsHitTestVisible=false };
+        var upLine=new Polyline { Stroke=Res("UpBrush"), StrokeThickness=1.55, IsHitTestVisible=false };
+        var chart=new Canvas { Height=38, ClipToBounds=true, Children={downLine,upLine} };
+        var downText=Text("↓ —",12,"AccTextBrush");
+        var upText=Text("↑ —",12,"UpBrush");
+        var graph=new StackPanel { Spacing=4, Children={Row("*,*,Auto",downText,upText,Text("30 с",12,"MutedBrush")),chart} };
+        ToolTip.SetTip(graph,"Входящий и исходящий трафик за последние 30 секунд");
         panel.Children.Add(graph);
-        long prevTime=0,prevBytes=0;
-        string? measuredLink=null;
+        var rates=new MiniRates();
+        bool hadSamples=false;
         void MiniTraffic(bool connected,string? link){
             graph.IsVisible=connected && !_compactMini;
-            if(!graph.IsVisible || link!=measuredLink){
-                history.Clear();prevTime=0;measuredLink=link;trend.Points=new Points();
-                rateLabel.Text="Приём · 30 с";
+            bool visible=graph.IsVisible && mini.IsVisible && mini.WindowState!=WindowState.Minimized;
+            var (rx,tx)=visible ? _app.Vpn.Traffic() : (0L,0L);
+            long now=Environment.TickCount64;
+            if(!rates.Add(now,rx,tx,visible ? _app.Vpn.Since : null,link)){
+                if(hadSamples){
+                    downLine.Points=new Points();upLine.Points=new Points();
+                    downText.Text="↓ —";upText.Text="↑ —";hadSamples=false;
+                }
+                return;
             }
-            if(!graph.IsVisible || !mini.IsVisible || mini.WindowState==WindowState.Minimized)return;
-            var (rx,_)=_app.Vpn.Traffic();
-            long now=Environment.TickCount64,dt=now-prevTime;
-            if(prevTime>0 && dt is >0 and <3000 && rx>=prevBytes){
-                double rate=(rx-prevBytes)*.008/dt;
-                history.Enqueue(rate);
-                while(history.Count>30)history.Dequeue();
-                double peak=Math.Max(.1,history.Max());
-                var pts=new Points();
-                int n=30-history.Count;
-                foreach(double v in history)pts.Add(new Point(1+n++*Math.Max(1,chart.Bounds.Width-2)/29,34-32*v/peak));
-                trend.Points=pts;
-                rateLabel.Text=$"↓ {rate:0.0} Мбит/с  ·  30 с";
-            } else { history.Clear();trend.Points=new Points();rateLabel.Text="Приём · 30 с"; }
-            prevTime=now;prevBytes=rx;
+            hadSamples=true;
+            var down=new Points();var up=new Points();
+            double width=Math.Max(1,chart.Bounds.Width-2);
+            double peak=.1;
+            foreach(var p in rates.Values)peak=Math.Max(peak,Math.Max(p.Down,p.Up));
+            foreach(var p in rates.Values){
+                double x=1+width*(1-(now-p.At)/30000d);
+                down.Add(new Point(x,36-34*p.Down/peak));
+                up.Add(new Point(x,36-34*p.Up/peak));
+            }
+            downLine.Points=down;upLine.Points=up;
+            downText.Text=$"↓ {rates.Down:0.0} Мбит/с";
+            upText.Text=$"↑ {rates.Up:0.0} Мбит/с";
         }
         var choices=new StackPanel{Spacing=4};
         var picker=new ScrollViewer{MaxHeight=152,Content=choices,IsVisible=false};
@@ -198,7 +229,7 @@ public partial class MainWindow
             status.Text=StatusText.Text??"DanyaVPN";
             var elapsed=on?_app.TickForUi().Uptime:""; sub.Text=(s.Current?.Name??s.ServerLabel)+(string.IsNullOrEmpty(elapsed)?"":"  ·  "+elapsed);
             pin.Content=mini.Topmost?"Закреплено":"Закрепить";pin.Foreground=Res(mini.Topmost?"AccTextBrush":"MutedBrush");
-            spark.IsVisible=on && _animationsEnabled && _app.Settings.OrbitMotion && mini.IsVisible;
+            spark.IsVisible=on && _animationsEnabled && _app.Settings.OrbitMotion && mini.IsVisible && mini.WindowState!=WindowState.Minimized;
             if(spark.IsVisible)orbitTimer.Start();else orbitTimer.Stop();
             metrics.IsVisible=!_compactMini;
             MiniTraffic(on,_app.Settings.Selected);
