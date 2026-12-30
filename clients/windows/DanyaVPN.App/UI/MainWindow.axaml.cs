@@ -707,15 +707,14 @@ public partial class MainWindow : Window
                 MaxWidth = 290,
             });
         }
+        else if (s.State=="Error") SubRow.Children.Add(IssueButton(false,s.Message));
         else
         {
             SubRow.Children.Add(new TextBlock
             {
-                Text = s.State == "Error"
-                    ? s.Message
-                    : (!string.IsNullOrEmpty(s.Server) ? "Нажмите, чтобы подключиться" : "Сначала добавьте сервер"),
+                Text = (!string.IsNullOrEmpty(s.Server) ? "Нажмите, чтобы подключиться" : "Сначала добавьте сервер"),
                 FontSize = 12.5,
-                Foreground = Res(s.State == "Error" ? "ErrBrush" : "MutedBrush"),
+                Foreground = Res("MutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Center,
                 MaxWidth = 296,
@@ -789,7 +788,7 @@ public partial class MainWindow : Window
         PwBtnShadow.Width = pwSize;
         PwBtnShadow.Height = pwSize;
         PwBtnShadow.CornerRadius = pwRadius;
-        PwBtnShadow.BoxShadow = ResShadow(on ? "PwOnShadow" : "PwShadow");
+        PwBtnShadow.BoxShadow = ResShadow(on && _app.Settings.GlowEnabled ? "PwOnShadow" : "PwShadow");
         PwBtn.Width = pwSize;
         PwBtn.Height = pwSize;
         PwBtn.CornerRadius = pwRadius;
@@ -804,7 +803,7 @@ public partial class MainWindow : Window
         PwHalo.Height = proxyMode ? 80 : 96;
         if (on)
         {
-            PwHalo.Opacity = 0.72;
+            PwHalo.Opacity = _app.Settings.GlowEnabled ? .48 : 0;
             if (_prevVpnState is "Connecting" or "Off" or "Error" && CanAnimate)
             {
                 _rippleActive = true;
@@ -839,6 +838,7 @@ public partial class MainWindow : Window
         DnsPill.IsVisible = false;
         DnsPillText.Text = isSplit ? "Split-DNS · РФ напрямую" : "Весь трафик и DNS в VPN";
         DnsTagText.Text = isSplit ? "Split-DNS · 77.88.8.8 ↔ 1.1.1.1" : "DNS · 1.1.1.1 (VPN)";
+        var previousStatus = StatusText.Text;
         StatusText.Text = s.State switch
         {
             "On" => s.Health.State=="Ok" ? "VPN подключён" : string.IsNullOrEmpty(s.Health.Title) ? "Проверяю связь…" : s.Health.Title,
@@ -846,6 +846,7 @@ public partial class MainWindow : Window
             "Error" => "Не подключено",
             _ => "Отключено",
         };
+        if (previousStatus!=StatusText.Text) Reveal(StatusText);
         StatusText.Foreground = (on && s.Health.State == "Failed") ? Res("ErrBrush") : Res("TextBrush");
 
         RenderLive(s);
@@ -878,7 +879,12 @@ public partial class MainWindow : Window
         bool showAlertLine = on && lt.Length > 0 && checkKind is "err" or "warn";
         LineRow.Children.Clear();
         LineRow.IsVisible = showAlertLine;
-        if (showAlertLine)
+        if (on && s.Health.State == "Failed" && string.IsNullOrEmpty(s.Check.Line))
+        {
+            LineRow.IsVisible=true;
+            LineRow.Children.Add(IssueButton(true,s.Health.Detail));
+        }
+        else if (showAlertLine)
         {
             bool errLine = checkKind == "err";
             LineRow.Children.Add(Icons.Make("info", 14, 1.9, errLine ? "ErrBrush" : "WarnBrush"));
@@ -2004,7 +2010,7 @@ public partial class MainWindow : Window
         ShowMenu(items, pos);
     }
 
-    Border[] AllDialogs => [DlgAdd, DlgAsk, DlgConfirm, DlgSettings, DlgStats, DlgLog, DlgAbout, DlgRoute];
+    Border[] AllDialogs => [DlgAdd, DlgAsk, DlgIssue, DlgConfirm, DlgSettings, DlgStats, DlgLog, DlgAbout, DlgRoute];
 
     void OpenDlg(string id)
     {
@@ -2015,6 +2021,7 @@ public partial class MainWindow : Window
         {
             "add" => DlgAdd,
             "ask" => DlgAsk,
+            "issue" => DlgIssue,
             "confirm" => DlgConfirm,
             "settings" => DlgSettings,
             "stats" => DlgStats,
@@ -2054,6 +2061,55 @@ public partial class MainWindow : Window
             AskInput.Focus();
             AskInput.SelectAll();
         });
+    }
+
+    void Reveal(Control target)
+    {
+        target.Transitions=null;
+        if (CanAnimate && _app.Settings.OrbitMotion)
+        {
+            target.Opacity=.72;
+            target.Transitions=new Transitions { new DoubleTransition {
+                Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(160), Easing=new CubicEaseOut()
+            }};
+        }
+        target.Opacity=1;
+    }
+
+    static string DescribeIssue(string? message)
+    {
+        var s=(message??"").ToLowerInvariant();
+        if (s.Contains("timeout") || s.Contains("timed out") || s.Contains("тайм") || s.Contains("истек"))
+            return "Время ожидания истекло";
+        if (s.Contains("no such host") || s.Contains("unknownhost") || s.Contains("unable to resolve"))
+            return "Адрес не найден";
+        if (s.Contains("refused") || s.Contains("отклонено")) return "Соединение отклонено";
+        return "Не удалось подключиться";
+    }
+
+    bool _issueCheck;
+    Button IssueButton(bool check, string detail)
+    {
+        string title=check ? "Проверка связи не прошла" : DescribeIssue(detail);
+        var button=new Button { Content=(title=="Не удалось подключиться"?"Подробнее и повторить":title)+"  ›", Foreground=Res("ErrBrush"), FontSize=12.5,
+            Background=Res("HoverBrush"), CornerRadius=new CornerRadius(10), Padding=new Thickness(12,6) };
+        ToolTip.SetTip(button,"Подробности и повторная попытка");
+        button.Click+=(_,_)=>{
+            _issueCheck=check;
+            IssueTitle.Text=title;
+            IssueDetail.Text=detail;
+            IssueDetail.IsVisible=!string.IsNullOrWhiteSpace(detail) && detail!=title;
+            IssueRetry.Content=check?"Проверить связь":"Повторить подключение";
+            OpenDlg("issue");
+        };
+        return button;
+    }
+
+    void OnIssueRetry(object? sender, RoutedEventArgs e)
+    {
+        CloseAll();
+        if (_issueCheck && _state?.State=="On") _app.Command("check");
+        else if (!_issueCheck && _state?.State=="Error") _app.Command("toggle");
     }
 
     void Confirm(string title, string body, Action onConfirm)

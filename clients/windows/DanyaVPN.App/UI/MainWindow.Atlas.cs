@@ -111,7 +111,7 @@ public partial class MainWindow
         }
         AtlasProto.Text=(s.Current?.Desc??"")+(live && s.Check.Ms>0?$"  ·  {s.Check.Ms} мс":"");
         AtlasOrigin.IsVisible=OriginText.IsVisible=AtlasArc.IsVisible=live && AtlasTarget.IsVisible;
-        AtlasGlow.IsVisible=AtlasArc.IsVisible; AtlasLight.IsVisible=AtlasArc.IsVisible && _stars.IsEnabled;
+        AtlasGlow.IsVisible=AtlasArc.IsVisible && _app.Settings.GlowEnabled; AtlasLight.IsVisible=AtlasArc.IsVisible && _stars.IsEnabled;
         AnimateRoute();
     }
     void PlacePin(Point p)
@@ -148,22 +148,7 @@ public partial class MainWindow
     {
         bool changed=AtlasGraph.IsVisible!=open;
         AtlasGraph.IsVisible=open;AtlasButton.IsVisible=!open;
-        if(changed && CanAnimate && _app.Settings.OrbitMotion){
-            Control target=open?AtlasGraph:AtlasButton;
-            target.Transitions=null;
-            target.Opacity=.16;
-            target.RenderTransform=new Avalonia.Media.TranslateTransform(0,5);
-            long start=Environment.TickCount64;
-            var fade=new Avalonia.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(16)};
-            fade.Tick+=(_,_)=>{
-                double f=Math.Clamp((Environment.TickCount64-start)/245d,0d,1d);
-                double tail=Math.Pow(1-f,3);
-                target.Opacity=1-.84*tail;
-                if(target.RenderTransform is Avalonia.Media.TranslateTransform move)move.Y=5*tail;
-                if(f>=1 || !target.IsVisible){fade.Stop();target.Opacity=1;target.RenderTransform=null;}
-            };
-            fade.Start();
-        }
+        if (changed) Reveal(open ? AtlasGraph : AtlasButton);
         if(!open || _receive)_pendingProbe?.Cancel();
         if(!open)return;
         LatencyChoice.Background=Res(_receive?"TileBrush":"SegActiveBgBrush");

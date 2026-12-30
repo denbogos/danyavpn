@@ -501,6 +501,23 @@
     </Border>
 
     <!-- 3. Диалог подтверждения -->
+    <Border x:Name="DlgIssue" Classes="dvDialog" IsVisible="False" Width="450"
+            HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="22" Padding="22"
+            Background="{DynamicResource DlgBgBrush}" BoxShadow="{DynamicResource DlgShadow}"
+            BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1">
+      <StackPanel Spacing="14">
+        <TextBlock Name="IssueTitle" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+        <TextBlock Text="Проверьте сеть и выбранный сервер." Foreground="{DynamicResource TextBrush}" />
+        <ScrollViewer MaxHeight="185" HorizontalScrollBarVisibility="Disabled">
+          <TextBlock Name="IssueDetail" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
+        </ScrollViewer>
+        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+          <Button Classes="dvBtn" Content="Закрыть" Click="OnCloseAll"/>
+          <Button Name="IssueRetry" Classes="dvBtn" Foreground="{DynamicResource AccTextBrush}" Click="OnIssueRetry"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
     <Border x:Name="DlgConfirm" Classes="dvDialog" IsVisible="False" Width="460"
             HorizontalAlignment="Center" VerticalAlignment="Center"
             CornerRadius="22" Padding="20"
@@ -638,6 +655,7 @@
                   </Border>
                 </Grid>
                 <Border Height="1" Background="{DynamicResource LineBrush}" />
+            <Button Classes="setRowBtn" AutomationProperties.Name="Свечение кнопки и маршрута" Click="OnGlow"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Свечение кнопки и маршрута" Foreground="{DynamicResource TextBrush}"/><Border Name="TgGlow" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgGlowKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
             <Button Classes="setRowBtn" Click="OnMotion"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Анимация орбит и маршрута" Foreground="{DynamicResource TextBrush}"/><Border Name="TgMotion" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgMotionKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
 <Button Classes="setRowBtn" Click="OnCompact"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Компактная мини-панель" Foreground="{DynamicResource TextBrush}"/><Border Name="TgCompact" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgCompactKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
               </StackPanel>

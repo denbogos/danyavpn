@@ -14,6 +14,14 @@ public partial class MainWindow
     string? _viewGroup;
     string? _tabKey;
     readonly DispatcherTimer _stars = new() { Interval = TimeSpan.FromMilliseconds(42) };
+    void OnGlow(object? sender, RoutedEventArgs e)
+    {
+        _app.Settings.GlowEnabled = !_app.Settings.GlowEnabled;
+        _app.Settings.Save();
+        Push(_state);
+    }
+
+    bool? _appliedGlow;
     void OnMotion(object? sender, RoutedEventArgs e)
     {
         _app.Settings.OrbitMotion = !_app.Settings.OrbitMotion;
@@ -22,7 +30,16 @@ public partial class MainWindow
     }
     void SyncOrbit()
     {
+        bool glow = _app.Settings.GlowEnabled;
+        if (_appliedGlow != glow)
+        {
+            _appliedGlow=glow;
+            StarA.BoxShadow=StarB.BoxShadow=glow ? BoxShadows.Parse("0 0 7 1 #7054FFD3") : default;
+            AtlasLight.BoxShadow=glow ? BoxShadows.Parse("0 0 9 3 #9062FFE1") : default;
+            AtlasTarget.BoxShadow=glow ? BoxShadows.Parse("0 0 12 4 #6054F8BE") : default;
+        }
         bool move = _app.Settings.OrbitMotion;
+        SetToggle(TgGlow,TgGlowKnob,glow);
         SetToggle(TgMotion,TgMotionKnob,move);
         if (CanAnimate && move && _state?.State is "On" or "Connecting") _stars.Start();
         else _stars.Stop();
@@ -68,6 +85,7 @@ public partial class MainWindow
             nav[i].Background=i==index?Res("HoverBrush"):Brushes.Transparent;
         }
         SectionScroll.Offset=default;
+        if (DlgSettings.IsVisible) Reveal(pages[index]);
     }
     bool _compactMini;
     void OnCompact(object? sender,RoutedEventArgs e){
@@ -280,7 +298,7 @@ public partial class MainWindow
                 Foreground=Res(active?"TextBrush":"MutedBrush"), FontSize=14, FontWeight=FontWeight.SemiBold },
                 Padding=new Thickness(12,9),MaxWidth=215, Background=Brushes.Transparent, BorderThickness=new Thickness(0) };
             ToolTip.SetTip(t,g.Title);
-            t.Click+=(_,_)=>{if(_state==null)return;_viewGroup=g.Id;_focusIdx=-1;ListScroll.Offset=default;RenderGroups(_state);};
+            t.Click+=(_,_)=>{if(_state==null || _viewGroup==g.Id)return;_viewGroup=g.Id;_focusIdx=-1;ListScroll.Offset=default;RenderGroups(_state);Reveal(ListScroll);};
             GroupTabs.Children.Add(new Border { Child=t, BorderThickness=new Thickness(0,0,0,2),
                 BorderBrush=active?Res("AccBrush"):Brushes.Transparent });
         }

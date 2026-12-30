@@ -243,7 +243,7 @@ public final class MainActivity extends Activity {
         updateMotionPolicy();
         DanyaVpnService.listeners.add(refresh);
         if (power != null) power.setVisible(true);
-        if (pillPulseAnim != null && DanyaVpnService.state == DanyaVpnService.State.ON && animatorsEnabled()) {
+        if (pillPulseAnim != null && DanyaVpnService.state == DanyaVpnService.State.ON && effectsAllowed()) {
             if (!pillPulseAnim.isStarted()) pillPulseAnim.start();
             else if (pillPulseAnim.isPaused()) pillPulseAnim.resume();
         }
@@ -293,10 +293,34 @@ public final class MainActivity extends Activity {
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private String viewedGroup;
-    private boolean orbitMotion;
+    private boolean orbitMotion, glowEnabled, drawGlow;
     private android.content.SharedPreferences jade() { return getSharedPreferences("jade-ui", MODE_PRIVATE); }
 
+    private static String issueTitle(String message) {
+        String s = message == null ? "" : message.toLowerCase(Locale.ROOT);
+        if (s.contains("timeout") || s.contains("timed out") || s.contains("тайм") || s.contains("истек"))
+            return "Время ожидания истекло";
+        if (s.contains("unknownhost") || s.contains("no such host") || s.contains("unable to resolve"))
+            return "Адрес не найден";
+        if (s.contains("refused")) return "Соединение отклонено";
+        return "Не удалось подключиться";
+    }
+
     private void connectionDetails() {
+        boolean offline = DanyaVpnService.state == DanyaVpnService.State.ERROR;
+        if (offline || (DanyaVpnService.state == DanyaVpnService.State.ON && DanyaVpnService.health == DanyaVpnService.Health.FAILED)) {
+            String detail = offline ? DanyaVpnService.message : DanyaVpnService.healthDetail;
+            Object[] panel = sheet(offline ? issueTitle(detail) : "Проверка связи не прошла",
+                TextUtils.isEmpty(detail) ? "Проверьте сеть и выбранный сервер." : detail, true);
+            Dialog dialog = (Dialog) panel[0];
+            ((LinearLayout)panel[1]).addView(sheetItem("refresh", offline ? "Повторить подключение" : "Проверить связь", null, false, true, v -> {
+                dialog.dismiss();
+                if (offline && DanyaVpnService.state == DanyaVpnService.State.ERROR) toggle();
+                else if (!offline && DanyaVpnService.state == DanyaVpnService.State.ON) requestLatency();
+            }));
+            dialog.show();
+            return;
+        }
         boolean on = DanyaVpnService.state == DanyaVpnService.State.ON;
         String details = sub.getText() + "\n" + routeText(prefs.mode()) + "\n"
             + ("full".equals(prefs.mode()) ? "DNS через VPN" : "Split-DNS")
@@ -343,10 +367,10 @@ public final class MainActivity extends Activity {
                         for (int index=2;index<Math.min(9,group.getChildCount()-2);index++) {
                             View row=group.getChildAt(index);
                             row.animate().cancel();
-                            row.setTranslationX(dp(9)*direction);
-                            row.setAlpha(.65f);
-                            row.animate().alpha(1f).translationX(0).setDuration(180)
-                                .setStartDelay((index-2)*9L)
+                            row.setTranslationX(dp(5)*direction);
+                            row.setAlpha(.78f);
+                            row.animate().alpha(1f).translationX(0).setDuration(160)
+                                .setStartDelay(0)
                                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
                         }
                     }
@@ -385,6 +409,11 @@ public final class MainActivity extends Activity {
         return foreground && hasWindowFocus() && (pm==null || (!pm.isPowerSaveMode() && pm.isInteractive()));
     }
     private void updateMotionPolicy(){
+        boolean glow = glowEnabled && interactivePower();
+        if (glow != drawGlow) {
+            drawGlow = glow;
+            if (power != null) power.invalidate();
+        }
         boolean allowed=effectsAllowed();
         if (allowed==lastMotionAllowed) return;
         lastMotionAllowed=allowed;
@@ -497,6 +526,7 @@ public final class MainActivity extends Activity {
         boolean sysDark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         dark = t.equals("amoled") || t.equals("dark") || (t.equals("auto") && sysDark);
         orbitMotion = jade().getBoolean("motion", true);
+        glowEnabled = jade().getBoolean("glow", true);
         // Вариант C: Manrope · Тихий люкс (WCAG AA >= 4.5:1)
         cText = dark ? 0xFFEDF2F7 : 0xFF141923;
         cTextSoft = dark ? 0xE0EDF2F7 : 0xE0141923;
@@ -721,6 +751,7 @@ public final class MainActivity extends Activity {
         sub.setGravity(Gravity.CENTER);
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
+        subRow.setOnClickListener(v -> connectionDetails());
         subRow.addView(sub);
         heroCard.addView(subRow, lp(MATCH, WRAP, 2));
 
@@ -1105,7 +1136,7 @@ public final class MainActivity extends Activity {
 
     private void toggleSearch() {
         searchOpen = !searchOpen;
-        if (searchRow != null && searchRow.getParent() instanceof ViewGroup && animatorsEnabled()) {
+        if (searchRow != null && searchRow.getParent() instanceof ViewGroup && effectsAllowed()) {
             AutoTransition tr = new AutoTransition();
             tr.setDuration(200);
             if (modeWrap != null) { tr.excludeChildren(modeWrap, true); tr.excludeTarget(modeWrap, true); }
@@ -1165,11 +1196,11 @@ public final class MainActivity extends Activity {
         }
         if (!newStatus.equals(lastStatusText)) {
             status.setText(newStatus + "  ›");
-            if (!lastStatusText.isEmpty() && animatorsEnabled()) {
+            if (!lastStatusText.isEmpty() && effectsAllowed()) {
                 status.animate().cancel();
-                status.setAlpha(0f);
-                status.setTranslationY(dp(5));
-                status.animate().alpha(1f).translationY(0f).setDuration(240)
+                status.setAlpha(.74f);
+                status.setTranslationY(dp(2));
+                status.animate().alpha(1f).translationY(0f).setDuration(160)
                         .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
             } else {
                 status.animate().cancel();
@@ -1181,6 +1212,8 @@ public final class MainActivity extends Activity {
         status.setTextColor(on && DanyaVpnService.health == DanyaVpnService.Health.FAILED ? cErr : cText);
         renderTick();
         // Выключено: инструкция и выбранный сервер — разными строками (при Авто — показываем Топ-3)
+        subRow.setMinimumHeight(st == DanyaVpnService.State.ERROR ? dp(44) : 0);
+        subRow.setClickable(st == DanyaVpnService.State.ERROR);
         boolean showAutoSub = !on && !wait && st != DanyaVpnService.State.ERROR && prefs.isAuto();
         String name = prefs.selectedName();
         boolean showSel = !on && !wait && st != DanyaVpnService.State.ERROR && !prefs.link().isEmpty();
@@ -1233,15 +1266,15 @@ public final class MainActivity extends Activity {
         boolean failed = on && DanyaVpnService.health == DanyaVpnService.Health.FAILED;
         String testedAt = on && DanyaVpnService.checkedAt > 0
                 ? new SimpleDateFormat("HH:mm", Locale.US).format(new Date(DanyaVpnService.checkedAt)) : "";
-        String diagnostic = failed ? DanyaVpnService.healthDetail + " · " + testedAt : "";
+        String diagnostic = failed ? "Проверить связь · Подробнее  ›" : "";
         boolean showSpeedNote = on && !speeding && speedNoteKind == 3;
         String note = !diagnostic.isEmpty() ? diagnostic : !lastCheck.isEmpty() ? lastCheck :
                 on && !probeNote.isEmpty() && !probeNote.startsWith("VPN ·") ? probeNote : showSpeedNote ? speedNote : "";
         if(on && speeding && diagnostic.isEmpty()) note = speedCaption();
         checkLine.setText(note);
-        checkLine.setOnClickListener(speeding && !failed ? v -> { stopSpeed(); render(); } : null);
-        checkLine.setClickable(speeding && !failed);
-        checkLine.setMinHeight(speeding ? dp(44) : 0);
+        checkLine.setOnClickListener(failed ? v -> connectionDetails() : speeding ? v -> { stopSpeed(); render(); } : null);
+        checkLine.setClickable(speeding || failed);
+        checkLine.setMinHeight(speeding || failed ? dp(44) : 0);
         checkLine.setTextColor((!lastCheck.isEmpty() ? lastCheckKind == 3 : failed || speedNoteKind == 3) ? cErr : cMuted);
         checkLine.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
 
@@ -1322,9 +1355,9 @@ public final class MainActivity extends Activity {
             modeThumb.setLayoutParams(lp);
         }
         float targetX = Math.max(0, lastModeIdx) * segW;
-        if (animate && animatorsEnabled()) {
-            modeThumb.animate().translationX(targetX).setDuration(290)
-                    .setInterpolator(new android.view.animation.OvershootInterpolator(0.85f)).start();
+        if (animate && effectsAllowed()) {
+            modeThumb.animate().translationX(targetX).setDuration(160)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         } else {
             modeThumb.animate().cancel();
             modeThumb.setTranslationX(targetX);
@@ -1332,7 +1365,7 @@ public final class MainActivity extends Activity {
     }
 
     private void syncPillPulse(boolean on) {
-        if (!on || !animatorsEnabled()) {
+        if (!on || !effectsAllowed()) {
             if (pillPulseAnim != null && pillPulseAnim.isRunning()) pillPulseAnim.pause();
             if (summaryDot != null) summaryDot.setAlpha(1f);
             if (splitPill != null) splitPill.setAlpha(1f);
@@ -1444,7 +1477,7 @@ public final class MainActivity extends Activity {
         if (st == DanyaVpnService.State.ERROR) {
             subFlag.setVisibility(View.GONE);
             sub.setTextColor(cErr);
-            sub.setText(DanyaVpnService.message);
+            sub.setText(issueTitle(DanyaVpnService.message) + "  ›");
         } else if (on) {
             sub.setTextColor(cMuted);
             long s = (System.currentTimeMillis() - DanyaVpnService.since) / 1000;
@@ -2031,8 +2064,8 @@ public final class MainActivity extends Activity {
         Dialog d = new Dialog(this);
         if(effectsAllowed())d.setOnShowListener(ignore->{
             View sheetView=d.getWindow().getDecorView();
-            sheetView.setTranslationY(dp(26));sheetView.setAlpha(.48f);
-            sheetView.animate().translationY(0f).alpha(1f).setDuration(215)
+            sheetView.setTranslationY(dp(14));sheetView.setAlpha(.72f);
+            sheetView.animate().translationY(0f).alpha(1f).setDuration(180)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         });
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -2158,7 +2191,7 @@ public final class MainActivity extends Activity {
 
     private void toggleGroup(String g) {
         if (!query.isEmpty()) return; // при поиске группы раскрыты все
-        if (serverBox != null && animatorsEnabled()) {
+        if (serverBox != null && effectsAllowed()) {
             AutoTransition tr = new AutoTransition();
             tr.setDuration(200);
             TransitionManager.beginDelayedTransition(serverBox, tr);
@@ -2221,7 +2254,7 @@ public final class MainActivity extends Activity {
         row.addView(quality(ms, m, s.link));
         wrap.addView(row, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER_VERTICAL));
         wrap.setOnTouchListener((v, e) -> {
-            if (!animatorsEnabled()) return false;
+            if (!effectsAllowed()) { v.animate().cancel(); v.setScaleX(1f); v.setScaleY(1f); return false; }
             int act = e.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) {
                 v.animate().scaleX(0.982f).scaleY(0.982f).setDuration(100).start();
@@ -2384,8 +2417,8 @@ public final class MainActivity extends Activity {
         Dialog d = new Dialog(this);
         if(effectsAllowed())d.setOnShowListener(ignore->{
             View sheetView=d.getWindow().getDecorView();
-            sheetView.setTranslationY(dp(26));sheetView.setAlpha(.48f);
-            sheetView.animate().translationY(0f).alpha(1f).setDuration(215)
+            sheetView.setTranslationY(dp(14));sheetView.setAlpha(.72f);
+            sheetView.animate().translationY(0f).alpha(1f).setDuration(180)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         });
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -3249,6 +3282,11 @@ public final class MainActivity extends Activity {
         LinearLayout appearance = settingsSection(panel, "Интерфейс");
         settingsAction(appearance, dialog, "Оформление", themeLabel(prefs.theme()), null, this::showThemeSheet);
         settingsToggle(appearance,"Тактильный отклик","Подключение и выбор режима",jade().getBoolean("touch",true), value -> jade().edit().putBoolean("touch",value).apply());
+        settingsToggle(appearance,"Свечение","Мягкий свет вокруг кнопки и точек орбиты",glowEnabled, checked -> {
+            jade().edit().putBoolean("glow",checked).apply();
+            glowEnabled = checked;
+            updateMotionPolicy();
+        });
         settingsToggle(appearance,"Движение орбит",null,orbitMotion, checked -> {
             jade().edit().putBoolean("motion",checked).apply();
             orbitMotion = checked;
@@ -3829,7 +3867,10 @@ public final class MainActivity extends Activity {
                     scheduled = true;
                     postDelayed(frame, 42L);
                 }
-            } else haltMotion();
+            } else {
+                haltMotion();
+                animate().cancel(); setScaleX(1f); setScaleY(1f);
+            }
         }
         private void stepAndInvalidate() {
             long now = android.os.SystemClock.uptimeMillis();
@@ -3921,12 +3962,12 @@ public final class MainActivity extends Activity {
             // 1. Дышащий центральный ореол
             float haloR = glowBaseR * breathe * (0.94f + flash * 0.14f);
             float haloAlpha = (dark ? 0.36f : 0.23f) * intensity * 1.15f + flash * 0.16f;
-            if (haloAlpha > 0.01f) {
+            if (drawGlow && haloAlpha > 0.01f) {
                 glowMatrix.setScale(haloR, haloR);
                 glowMatrix.postTranslate(cx, cy);
                 glowShader.setLocalMatrix(glowMatrix);
                 glow.setShader(glowShader);
-                glow.setAlpha(Math.min(255, Math.round(Math.min(0.55f, haloAlpha) * 255f)));
+                glow.setAlpha(Math.min(255, Math.round(Math.min(0.42f, haloAlpha * .78f) * 255f)));
                 c.drawCircle(cx, cy, haloR, glow);
             }
 
@@ -4007,13 +4048,15 @@ public final class MainActivity extends Activity {
                     float hy = (float) Math.sin(headAngle) * ry;
                     float depth = Math.sin(headAngle) >= 0 ? 1.0f : 0.62f;
                     float satR = dp(9.5f) * depth * (0.7f + 0.45f * intensity);
-                    satMatrix.setScale(satR, satR);
+                    float headAlpha = (0.45f + 0.55f * intensity) * depth;
+                    if (drawGlow) {
+                        satMatrix.setScale(satR, satR);
                     satMatrix.postTranslate(hx, hy);
                     satGlowShader.setLocalMatrix(satMatrix);
                     satPaint.setShader(satGlowShader);
-                    float headAlpha = (0.45f + 0.55f * intensity) * depth;
-                    satPaint.setAlpha(Math.min(255, Math.round(headAlpha * 255f)));
-                    c.drawCircle(hx, hy, satR, satPaint);
+                        satPaint.setAlpha(Math.round(headAlpha * 196f));
+                        c.drawCircle(hx, hy, satR, satPaint);
+                    }
 
                     satCorePaint.setColor(withAlpha(coreRgb, headAlpha));
                     c.drawCircle(hx, hy, dp(2.35f) * depth, satCorePaint);
@@ -4087,9 +4130,9 @@ public final class MainActivity extends Activity {
                 animate().scaleX(p ? 0.92f : 1f).scaleY(p ? 0.92f : 1f)
                         .setDuration(p ? 90 : 220)
                         .setInterpolator(p ? new android.view.animation.DecelerateInterpolator(2f)
-                                : new android.view.animation.OvershootInterpolator(1.6f))
+                                : new android.view.animation.DecelerateInterpolator(1.7f))
                         .start();
-            }
+            } else { animate().cancel(); setScaleX(1f); setScaleY(1f); }
             invalidate();
         }
     }
