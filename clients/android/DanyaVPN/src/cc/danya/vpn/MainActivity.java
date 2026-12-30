@@ -46,7 +46,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.view.animation.LinearInterpolator;
+import android.graphics.Rect;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.BaseAdapter;
@@ -98,7 +98,7 @@ public final class MainActivity extends Activity {
     private String probeNote = "";
     private final Runnable clearProbe = () -> { probeNote=""; if (this.foreground) render(); };
     private String lastStatusText = "";
-    private ValueAnimator pingSpinAnim, pillPulseAnim;
+    private ValueAnimator pillPulseAnim;
     private DanyaVpnService.State lastRenderedState;
     private LinearLayout trafficRow; private TextView sessionLine;
     private TextView status, sub, sub2, splitPill, ruAppsSub, updateBanner, checkLine, trafficLine, modeDesc, pingProgress;
@@ -113,9 +113,12 @@ public final class MainActivity extends Activity {
     private FrameLayout modeWrap;
     private View modeThumb;
     private int lastModeIdx = -1;
-    private long lastLatTarget = -1;
-    private double lastDownTarget = -1, lastUpTarget = -1;
-    private ValueAnimator latAnim, downAnim, upAnim;
+    private final java.util.Set<String> measuringLinks=new java.util.HashSet<>();
+    private final java.util.List<DelayBars> visibleBars=new ArrayList<>();
+    private boolean pulseRunning;
+    private float pulsePosition=-2f;
+    private final Rect visibleArea=new Rect();
+    private SpeedLight speedLight;
     private static boolean metricsExpanded;
     private static final long METRICS_HIDE_MS = 6000L;
     private final Runnable hideMetricsTask = () -> collapseMetrics(true);
@@ -260,7 +263,7 @@ public final class MainActivity extends Activity {
         if (power != null) power.setVisible(false);
         if (rimSweep != null) rimSweep.stop();
         if (pillPulseAnim != null && pillPulseAnim.isRunning()) pillPulseAnim.pause();
-        if (pingSpinAnim != null && pingSpinAnim.isRunning()) pingSpinAnim.pause();
+        syncMeasurementMotion(false);
         cancelMetricAnims();
         cancelMetricsAutoHide();
         ui.removeCallbacks(tick);
@@ -272,11 +275,12 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelMetricAnims() {
-        if (latAnim != null) { latAnim.cancel(); latAnim = null; }
-        if (downAnim != null) { downAnim.cancel(); downAnim = null; }
-        if (upAnim != null) { upAnim.cancel(); upAnim = null; }
+        for(TextView v:new TextView[]{latValTb,summaryLatTb,spdDownVal,spdUpVal}) {
+            if(v==null) continue;
+            v.animate().cancel();v.setTranslationY(0);v.setAlpha(1f);
+        }
+        if(speedLight!=null) speedLight.setPhase(0,false);
     }
-
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         if (scroll != null) scrollY = scroll.getScrollY();
@@ -362,9 +366,7 @@ public final class MainActivity extends Activity {
         card.addView(divider(),1);
     }
 
-    private final java.util.Map<String,Long> previousDelay=new java.util.HashMap<>();
-    private java.util.Set<String> freshDelay=java.util.Collections.emptySet();
-    private int delayOrder;
+
     private int colDirection(View tab) {
         View column=(View)tab.getParent();
         ViewGroup strip=(ViewGroup)column.getParent();
@@ -387,7 +389,9 @@ public final class MainActivity extends Activity {
         lastMotionAllowed=allowed;
         if (power!=null) power.syncAnimation();
         if (!allowed && rimSweep!=null) rimSweep.stop();
-        syncPingSpin(allowed && pinging);
+        syncMeasurementMotion(allowed);
+        if (!allowed) cancelMetricAnims();
+        if (spdValsBox!=null && speeding) drawSpeed();
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
@@ -406,53 +410,44 @@ public final class MainActivity extends Activity {
         span.setSpan(new android.text.style.ForegroundColorSpan(cText),label.length(),span.length(),33);
         return span;
     }
+    // One short light sweep shared by the visible rows, with no layout or text changes.
+    static float segmentLight(float position,int i) {
+        float t=Math.max(0f,1f-Math.abs(position-i)/1.45f);
+        return t*t*(3f-2f*t);
+    }
+
+    private final class DelayBars extends View {
+        final String link;
+        final int count;
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        DelayBars(String key,int level) { super(MainActivity.this);link=key;count=level; }
+        @Override protected void onAttachedToWindow(){super.onAttachedToWindow();visibleBars.add(this);}
+        @Override protected void onDetachedFromWindow(){visibleBars.remove(this);super.onDetachedFromWindow();}
+        @Override protected void onDraw(Canvas canvas){
+            float gap=dp(2),w=(getWidth()-4*gap)/5f,h=getHeight();
+            int tone=count>=4?cAccent:count==3?cUp:cWarn;
+            boolean measuring=pinging && measuringLinks.contains(link);
+            for (int i=0;i<5;i++){
+                float x=i*(w+gap);
+                paint.setColor(i<count?tone:cLine);
+                canvas.drawRoundRect(x,0,x+w,h,h/2,h/2,paint);
+                if(measuring && pulseRunning){
+                    paint.setColor(i<count && dark ? Color.WHITE : cAccent);
+                    paint.setAlpha(Math.round(206*segmentLight(pulsePosition,i)));
+                    canvas.drawRoundRect(x,0,x+w,h,h/2,h/2,paint);
+                }
+            }
+        }
+    }
+
     private View quality(Long ms, TextView label,String link) {
-        LinearLayout col = new LinearLayout(this);
+        LinearLayout col=new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.END);
         col.addView(label);
-        LinearLayout scale = new LinearLayout(this);
-        int n = qualityLevel(ms);
-        for (int k=0;k<5;k++) {
-            View bar = new View(this);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(2));
-            bg.setColor(k >= n ? cLine : n >= 4 ? cAccent : n == 3 ? cUp : cWarn);
-            bar.setBackground(bg);
-            if(k>0) scale.addView(hgap(2));
-            scale.addView(bar,new LinearLayout.LayoutParams(dp(7),dp(3)));
-        }
-        col.addView(scale,lp(WRAP,WRAP,5));
-        if(freshDelay.contains(link) && n>0 && delayOrder<12 && effectsAllowed()){
-            final int order=delayOrder++;
-            final Long old=previousDelay.get(link);
-            final String result=label.getText().toString();
-            final ValueAnimator anim=ValueAnimator.ofFloat(0,1);
-            final Runnable finish=()->{
-                label.setText(result);
-                for(int k=0;k<5;k++)scale.getChildAt(k*2).setAlpha(1f);
-            };
-            anim.setDuration(430);
-            anim.setStartDelay(order*32L);
-            anim.setInterpolator(new android.view.animation.DecelerateInterpolator());
-            anim.addUpdateListener(a->{
-                float progress=(float)a.getAnimatedValue();
-                if(old!=null && old>0)label.setText(Math.round(old+(ms-old)*(double)progress)+NB+"мс");
-                for(int k=0;k<n;k++)scale.getChildAt(k*2).setAlpha(Math.min(1f,Math.max(.15f,progress*5-k)));
-            });
-            anim.addListener(new android.animation.AnimatorListenerAdapter(){
-                @Override public void onAnimationEnd(android.animation.Animator a){finish.run();}
-            });
-            col.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-                public void onViewAttachedToWindow(View v){
-                    v.post(()->{if(v.isShown()&&v.getGlobalVisibleRect(new android.graphics.Rect())&&effectsAllowed())anim.start();});
-                }
-                public void onViewDetachedFromWindow(View v){anim.cancel();v.removeOnAttachStateChangeListener(this);}
-            });
-        }
+        col.addView(new DelayBars(link,qualityLevel(ms)),lp(dp(43),dp(3),5));
         return col;
     }
-
     static int qualityLevel(Long ms) {
         return ms == null || ms <= 0 ? 0 : ms <= 35 ? 5 : ms <= 80 ? 4 : ms <= 140 ? 3 : ms <= 220 ? 2 : 1;
     }
@@ -608,6 +603,8 @@ public final class MainActivity extends Activity {
     // ==================== Экран ====================
 
     private void build() {
+        syncMeasurementMotion(false);
+        cancelMetricAnims();
         palette();
         Window w = getWindow();
         w.setStatusBarColor(Color.TRANSPARENT);
@@ -803,6 +800,9 @@ public final class MainActivity extends Activity {
         spdTile.setFocusable(true);
         spdTile.setOnClickListener(v -> triggerMeasureFromHero());
         spdValsBox = new LinearLayout(this);
+        if(speedLight!=null) speedLight.setPhase(0,false);
+        speedLight=new SpeedLight();
+        spdValsBox.setBackground(speedLight);
         spdDownVal = tnum(text("—", 18, cText, fBold));
         spdUpVal = tnum(text("—", 18, cText, fBold));
         spdSep = new View(this);
@@ -918,6 +918,10 @@ public final class MainActivity extends Activity {
         pb.addView(pingBtnIco, new LinearLayout.LayoutParams(dp(16), dp(16)));
         pingBtnText = text("", 12.5f, cText, fBold);
         pingBtnText.setPadding(dp(6), 0, 0, 0);
+        pingBtnText.setMinWidth((int)Math.ceil(pingBtnText.getPaint().measureText("Обновить задержку"))+dp(6));
+        pingBtnText.setGravity(Gravity.CENTER);
+        pingBtnText.setSingleLine(true);
+        pingBtnText.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         pb.addView(pingBtnText);
         pb.setOnClickListener(v -> { if (pinging) { pingCancelled = true; Probe.cancelPing(); } else pingVisible(); });
         sh.addView(pb, new LinearLayout.LayoutParams(WRAP, dp(44)));
@@ -1179,18 +1183,19 @@ public final class MainActivity extends Activity {
             metricsExpanded = false;
             metricsSummaryRow.setVisibility(View.GONE);
             metricsPanel.setVisibility(View.GONE);
-            lastLatTarget = -1;
-            lastDownTarget = -1;
-            lastUpTarget = -1;
+
+
+
             cancelMetricAnims();
         } else {
             long checkMs = DanyaVpnService.checkMs;
+            boolean freshProbe=probeNote.startsWith("VPN ·");
             boolean checking = probing || DanyaVpnService.health == DanyaVpnService.Health.CHECKING;
             boolean failed = DanyaVpnService.health == DanyaVpnService.Health.FAILED;
-            int dotCol = checking ? cDim : (failed || checkMs < 0) ? cErr : checkMs > 0 ? msColor(checkMs) : cDim;
+            int dotCol = probing ? cAccent : checking ? cDim : (failed || checkMs < 0) ? cErr : checkMs > 0 ? msColor(checkMs) : cDim;
             if (summaryDot.getBackground() instanceof GradientDrawable) ((GradientDrawable) summaryDot.getBackground()).setColor(dotCol);
-            summaryLatTb.setText(probing ? "…" : !failed && checkMs > 0 ? checkMs + NB + "мс" : checking ? "…" : "—");
-            summaryLatTb.setTextColor(checkMs > 0 ? cText : cMuted);
+            metricValue(summaryLatTb,!failed && checkMs>0 ? checkMs+NB+"мс" : checking ? "…" : "—");
+            summaryLatTb.setTextColor(probing || freshProbe ? cAccentText : checkMs > 0 ? cText : cMuted);
             ((View)summaryLatTb.getParent()).setContentDescription("Проверить задержку VPN, "+summaryLatTb.getText());
             ((View)latDot.getParent().getParent()).setContentDescription("Проверить задержку VPN, "+summaryLatTb.getText());
             metricsSummaryRow.setVisibility(metricsExpanded ? View.GONE : View.VISIBLE);
@@ -1198,19 +1203,10 @@ public final class MainActivity extends Activity {
 
             // Левая плитка (38%): Задержка (без ↻ и без времени)
             if (latDot.getBackground() instanceof GradientDrawable) ((GradientDrawable) latDot.getBackground()).setColor(dotCol);
-            if (checkMs > 0 && !probing && !failed) {
-                animateNumber(latValTb, checkMs, lastLatTarget, true, 0);
-                lastLatTarget = checkMs;
-                latValTb.setTextColor(cText);
-                latUnitTb.setVisibility(View.VISIBLE);
-            } else {
-                if (latAnim != null) { latAnim.cancel(); latAnim = null; }
-                lastLatTarget = -1;
-                latValTb.setText(checking ? "…" : "—");
-                latValTb.setTextColor(cDim);
-                latUnitTb.setVisibility(View.GONE);
-            }
-
+            boolean valid=checkMs>0 && !failed;
+            metricValue(latValTb,valid ? Long.toString(checkMs) : checking ? "…" : "—");
+            latValTb.setTextColor(probing || freshProbe ? cAccentText : valid ? cText : cMuted);
+            latUnitTb.setVisibility(valid ? View.VISIBLE : View.GONE);
             drawSpeed();
         }
 
@@ -1221,7 +1217,7 @@ public final class MainActivity extends Activity {
         String diagnostic = failed ? DanyaVpnService.healthDetail + " · " + testedAt : "";
         boolean showSpeedNote = on && !speeding && speedNoteKind == 3;
         String note = !diagnostic.isEmpty() ? diagnostic : !lastCheck.isEmpty() ? lastCheck :
-                on && !probeNote.isEmpty() ? probeNote : showSpeedNote ? speedNote : "";
+                on && !probeNote.isEmpty() && !probeNote.startsWith("VPN ·") ? probeNote : showSpeedNote ? speedNote : "";
         if(on && speeding && diagnostic.isEmpty()) note = speedCaption();
         checkLine.setText(note);
         checkLine.setOnClickListener(speeding && !failed ? v -> { stopSpeed(); render(); } : null);
@@ -1263,11 +1259,11 @@ public final class MainActivity extends Activity {
         modeMore.setText(routeMore ? routeDetails(prefs.mode()) : "");
         modeMore.setVisibility(routeMore ? View.VISIBLE : View.GONE);
 
-        pingBtnText.setText(pinging ? "Стоп" : "Обновить задержку");
+        pingBtnText.setText(pinging ? pingProgressText(pingDone,pingCount) : "Обновить задержку");
         ((View) pingBtnText.getParent()).setContentDescription(pinging ? "Остановить проверку задержки" : "Проверить задержку серверов");
         pingBtnIco.set(pinging ? "x" : "latency");
-        syncPingSpin(pinging);
-        String pp = pinging ? pingProgressText(pingDone, pingCount) : lastPingResult;
+        syncMeasurementMotion(effectsAllowed());
+        String pp = pinging ? "" : lastPingResult;
         pingProgress.setText(pp);
         pingProgress.setTextColor(pinging ? cAccent : cMuted);
         pingProgress.setVisibility(pp.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1339,48 +1335,89 @@ public final class MainActivity extends Activity {
         else if (pillPulseAnim.isPaused()) pillPulseAnim.resume();
     }
 
-    private void syncPingSpin(boolean run) {
-        if (pingBtnIco == null) return;
-        if (!run || !effectsAllowed()) {
-            if (pingSpinAnim != null) { pingSpinAnim.cancel(); pingSpinAnim = null; }
-            pingBtnIco.setRotation(0f);
-            return;
+    private final Runnable measurementFrame=new Runnable(){
+        public void run(){
+            if(!pulseRunning)return;
+            if(!effectsAllowed() || (!probing && !pinging)){syncMeasurementMotion(false);return;}
+            float t=(android.os.SystemClock.uptimeMillis()%1250L)/1250f;
+            pulsePosition=8*t-2;
+            if(pinging)for(DelayBars bars:visibleBars)
+                if(measuringLinks.contains(bars.link) && bars.getGlobalVisibleRect(visibleArea))bars.invalidate();
+            if(probing){
+                float scale=1f+.55f*(float)Math.pow(Math.sin(Math.PI*t),2);
+                View dot=metricsExpanded?latDot:summaryDot;dot.setScaleX(scale);dot.setScaleY(scale);
+            }
+            ui.postDelayed(this,42);
         }
-        if (pingSpinAnim == null) {
-            pingSpinAnim = ValueAnimator.ofFloat(0f, 360f);
-            pingSpinAnim.setDuration(950);
-            pingSpinAnim.setRepeatCount(ValueAnimator.INFINITE);
-            pingSpinAnim.setInterpolator(new LinearInterpolator());
-            pingSpinAnim.addUpdateListener(a -> {
-                if (pingBtnIco != null) pingBtnIco.setRotation((float) a.getAnimatedValue());
+    };
+    private void syncMeasurementMotion(boolean allowed){
+        boolean start=allowed && (pinging || probing);
+        if(start==pulseRunning)return;
+        pulseRunning=start;
+        ui.removeCallbacks(measurementFrame);
+        if(start)ui.post(measurementFrame);
+        else {
+            for(DelayBars bars:visibleBars)bars.invalidate();
+            if(summaryDot!=null){summaryDot.setScaleX(1);summaryDot.setScaleY(1);}
+            if(latDot!=null){latDot.setScaleX(1);latDot.setScaleY(1);}
+        }
+    }
+
+    private void metricValue(TextView view,String value){
+        if(value.contentEquals(view.getText()))return;
+        view.animate().cancel();
+        boolean ease=effectsAllowed() && view.isShown() && view.length()>0 && !value.equals("—");
+        view.setText(value);
+        view.setTranslationY(ease ? dp(2) : 0);
+        view.setAlpha(ease ? .84f : 1f);
+        if(ease)view.animate().translationY(0).alpha(1).setDuration(125)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
+
+    // A single gradient moves underneath both columns. No blinking text or looping shimmer.
+    private final class SpeedLight extends Drawable {
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Matrix transform=new Matrix();
+        final RadialGradient down=new RadialGradient(0,0,1,(cAccent&0xffffff)|0x39000000,cAccent&0xffffff,Shader.TileMode.CLAMP);
+        final RadialGradient up=new RadialGradient(0,0,1,(cUp&0xffffff)|0x41000000,cUp&0xffffff,Shader.TileMode.CLAMP);
+        int phase;
+        float center=.25f,amount;
+        ValueAnimator travel;
+        void setPhase(int next,boolean animate){
+            if(phase==next && animate)return;
+            if(travel!=null){travel.cancel();travel=null;}
+            phase=next;
+            float end=next==0?center:next==1?.25f:.75f,opacity=next==0?0:1;
+            if(!animate){center=end;amount=opacity;invalidateSelf();return;}
+            float from=center,start=amount;
+            travel=ValueAnimator.ofFloat(0,1);
+            travel.setDuration(next==2?310:180);
+            travel.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+            travel.addUpdateListener(a->{
+                float t=(float)a.getAnimatedValue();
+                center=from+(end-from)*t;amount=start+(opacity-start)*t;invalidateSelf();
             });
+            travel.start();
         }
-        if (!pingSpinAnim.isStarted()) pingSpinAnim.start();
-        else if (pingSpinAnim.isPaused()) pingSpinAnim.resume();
-    }
-
-    private void animateNumber(TextView tv, double target, double prevTarget, boolean isInt, int slot) {
-        if (!effectsAllowed() || Math.abs(target - prevTarget) < 0.05) {
-            tv.setText(isInt ? String.valueOf(Math.round(target)) : String.format(Locale.US, "%.0f", target));
-            return;
+        @Override public void draw(Canvas canvas){
+            Rect b=getBounds();
+            if(amount<=0 || b.isEmpty())return;
+            float x=b.left+b.width()*center,y=b.exactCenterY();
+            transform.setScale(b.width()*.36f,b.height()*.82f);
+            transform.postTranslate(x,y);
+            float mix=Math.max(0,Math.min(1,(center-.25f)*2));
+            if(mix<1)wash(canvas,b,down,1-mix);
+            if(mix>0)wash(canvas,b,up,mix);
         }
-        float start = prevTarget >= 0 ? (float) prevTarget : 0f;
-        ValueAnimator existing = slot == 0 ? latAnim : slot == 1 ? downAnim : upAnim;
-        if (existing != null) existing.cancel();
-        ValueAnimator anim = ValueAnimator.ofFloat(start, (float) target);
-        anim.setDuration(420);
-        anim.setInterpolator(new android.view.animation.DecelerateInterpolator(2f));
-        anim.addUpdateListener(a -> {
-            float v = (float) a.getAnimatedValue();
-            tv.setText(String.valueOf(Math.round(v)));
-        });
-        anim.start();
-        if (slot == 0) latAnim = anim;
-        else if (slot == 1) downAnim = anim;
-        else upAnim = anim;
+        void wash(Canvas canvas,Rect b,RadialGradient shader,float weight){
+            shader.setLocalMatrix(transform);
+            paint.setShader(shader);paint.setAlpha(Math.round(255*weight*amount));
+            canvas.drawRoundRect(b.left,b.top,b.right,b.bottom,dp(11),dp(11),paint);
+        }
+        @Override public void setAlpha(int a){}
+        @Override public void setColorFilter(android.graphics.ColorFilter f){}
+        @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
     }
-
-    /** Лёгкое обновление раз в секунду: строка «сервер · в сети» и трафик. */
     private void renderTick() {
         if (sub == null) return;
         DanyaVpnService.State st = DanyaVpnService.state;
@@ -2551,6 +2588,7 @@ public final class MainActivity extends Activity {
     // ==================== Действия ====================
 
     @Override protected void onDestroy() {
+        syncMeasurementMotion(false);
         ui.removeCallbacks(clearProbe);
         queuedGroup=null;
         queuedLatency=false;
@@ -2616,7 +2654,7 @@ public final class MainActivity extends Activity {
         cancelMetricsAutoHide();
         ui.removeCallbacks(clearProbe);
         probing=true;
-        probeNote="Проверяю задержку VPN…";
+        probeNote="";
         render();
         new Thread(()->{
             try {
@@ -2631,7 +2669,12 @@ public final class MainActivity extends Activity {
                     if (sameConnection(session)) {
                         boolean fresh=DanyaVpnService.checkedAt>previous && DanyaVpnService.checkMs>0;
                         probeNote=fresh ? "VPN · "+DanyaVpnService.checkMs+" мс" : "Нет нового замера · повторите";
-                        ui.postDelayed(clearProbe,2300);
+                        if(fresh && foreground){
+                            TextView result=metricsExpanded?latValTb:summaryLatTb;
+                            result.announceForAccessibility(probeNote);
+                            result.setTextColor(cAccentText);
+                        }
+                        ui.postDelayed(clearProbe,1300);
                         scheduleMetricsAutoHide();
                     }
                     render();
@@ -2660,27 +2703,13 @@ public final class MainActivity extends Activity {
 
     private void drawSpeed(){
         boolean down=speeding && speedPhase==1, up=speeding && speedPhase==2;
-        spdDownVal.setText(rate(speedDown,down));
-        spdUpVal.setText(rate(speedUp,up));
+        metricValue(spdDownVal,rate(speedDown,down));
+        metricValue(spdUpVal,rate(speedUp,up));
         spdDownVal.setTextColor(speedDown>=0 || down ? cText : cMuted);
         spdUpVal.setTextColor(speedUp>=0 || up ? cText : cMuted);
         speedTarget.setContentDescription(speeding ? "Остановить замер скорости" : "Измерить скорость");
         int phase=speeding ? speedPhase : 0;
-        if (!Integer.valueOf(phase).equals(spdValsBox.getTag())) {
-            spdValsBox.setTag(phase);
-            for (int i=0;i<2;i++) {
-                View column=spdValsBox.getChildAt(i*2);
-                column.setBackground(null);
-                if (phase==i+1) {
-                    GradientDrawable bg=new GradientDrawable();
-                    bg.setCornerRadius(dp(10));
-                    bg.setColor((i==0 ? cAccent : cUp) & 0x00ffffff | 0x1c000000);
-                    column.setBackground(bg);
-                    if (effectsAllowed()) column.animate().alpha(.72f).setDuration(75)
-                        .withEndAction(()->column.animate().alpha(1f).setDuration(160).start()).start();
-                }
-            }
-        }
+        speedLight.setPhase(phase,effectsAllowed());
     }
 
     private void stopSpeed(){
@@ -2760,7 +2789,7 @@ public final class MainActivity extends Activity {
         }
     }
     private String pingProgressText(int done, int total) {
-        return "Пинг " + done + "/" + total + " · " + scopeName(pingingGroup);
+        return "Стоп  ·  " + done + "/" + total;
     }
 
     /** Проверка задержки всех серверов: временное ядро в отдельном процессе. */
@@ -2815,14 +2844,14 @@ public final class MainActivity extends Activity {
         lastPingResult = "";
         pingSawOtherVpn = otherVpnActiveAtPingStart();
         // Запоминаем текущий порядок: пока идёт проверка и после неё строки не прыгают
-        sortSnapshot = new java.util.HashMap<>(prefs.pings()); previousDelay.clear(); previousDelay.putAll(sortSnapshot);
+        sortSnapshot = new java.util.HashMap<>(prefs.pings()); measuringLinks.clear(); measuringLinks.addAll(links);
         if (scroll != null) scrollY = scroll.getScrollY();
         render();
         fillServers();
         Probe.onProgress = (d, t) -> ui.post(() -> {
             if (!pinging) return;
             pingDone = d;
-            pingProgress.setText(pingProgressText(d, t)); // только строка прогресса, без перерисовки списка
+            pingBtnText.setText(pingProgressText(d, t)); // только строка прогресса, без перерисовки списка
         });
         new Thread(() -> {
             Map<String, Long> r = Probe.pingAll(this, links);
@@ -2863,9 +2892,8 @@ public final class MainActivity extends Activity {
                     }
                 }
                 render();
-                delayOrder=0;
-                freshDelay=full ? r.keySet() : java.util.Collections.emptySet();
-                try { fillServers(); } finally { freshDelay=java.util.Collections.emptySet(); previousDelay.clear(); }
+                measuringLinks.clear();
+                fillServers();
             });
         }, "danya-pingall").start();
     }
