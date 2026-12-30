@@ -113,6 +113,7 @@ public final class MainActivity extends Activity {
     private FrameLayout modeWrap;
     private View modeThumb;
     private int lastModeIdx = -1;
+    private String confirmedLink;
     private final java.util.Set<String> measuringLinks=new java.util.HashSet<>();
     private final java.util.List<DelayBars> visibleBars=new ArrayList<>();
     private boolean pulseRunning;
@@ -445,6 +446,24 @@ public final class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.END);
         col.addView(label);
+        if (link != null && link.equals(confirmedLink) && effectsAllowed()) {
+            int normal = label.getCurrentTextColor();
+            android.animation.ValueAnimator settle = android.animation.ValueAnimator.ofArgb(cAccentText,normal);
+            settle.setStartDelay(340);
+            settle.setDuration(440);
+            settle.addUpdateListener(v -> label.setTextColor((int)v.getAnimatedValue()));
+            label.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                public void onViewAttachedToWindow(View v) {
+                    label.setTextColor(cAccentText);
+                    settle.start();
+                }
+                public void onViewDetachedFromWindow(View v) {
+                    settle.cancel();
+                    label.setTextColor(normal);
+                    v.removeOnAttachStateChangeListener(this);
+                }
+            });
+        }
         col.addView(new DelayBars(link,qualityLevel(ms)),lp(dp(43),dp(3),5));
         return col;
     }
@@ -2881,7 +2900,7 @@ public final class MainActivity extends Activity {
                         : scopeName(groupId) + ": проверка остановлена на " + doneF + " из " + links.size() + ", результаты не сохранены";
                 if (full && links.size() == 1 && measuredF == 1 && okF == 1) {
                     lastPingResult = "";
-                    Toast.makeText(this, "Сервер · "+r.get(links.get(0))+" мс", Toast.LENGTH_SHORT).show();
+                    confirmedLink = links.get(0);
                 }
                 if (!prefs.sortByPing()) sortSnapshot = null;
                 if (full && prefs.isAuto() && DanyaVpnService.state == DanyaVpnService.State.ON) {
@@ -2893,7 +2912,7 @@ public final class MainActivity extends Activity {
                 }
                 render();
                 measuringLinks.clear();
-                fillServers();
+                try { fillServers(); } finally { confirmedLink = null; }
             });
         }, "danya-pingall").start();
     }

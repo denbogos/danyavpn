@@ -219,9 +219,6 @@
                         <Button x:Name="SpeedTileBtn" Grid.Column="2" Classes="smartTile" Background="Transparent" VerticalAlignment="Stretch"
                                 CornerRadius="0,14,14,0" Click="OnSpeedClick" />
                       </Grid>
-                      <Border x:Name="SpeedShimmer" Width="150" HorizontalAlignment="Left" VerticalAlignment="Stretch"
-                              Background="{DynamicResource ShimmerBrush}" Opacity="0" IsVisible="False"
-                              IsHitTestVisible="False" />
                     </Panel>
                   </Border>
 

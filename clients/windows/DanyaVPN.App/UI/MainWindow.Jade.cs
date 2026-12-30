@@ -264,10 +264,11 @@ public partial class MainWindow
             _viewGroup=(s.Groups.FirstOrDefault(g=>g.All.Any(x=>x.Connected||x.Sel)) ?? s.Groups.FirstOrDefault())?.Id;
         GroupTabs.IsVisible=!search && s.Groups.Count>0;
         var checking=s.Groups.FirstOrDefault(g=>g.Pinging);
-        PingAllBtn.IsEnabled=s.Groups.Count>0 && !s.PingingAll && checking==null;
-        string caption=s.PingingAll?"Проверяю все…":checking!=null?"Проверка · "+(checking.Title.Length>12?checking.Title[..11]+"…":checking.Title):search?"Проверить все":"Измерить задержку";
-        PingAllBtn.Content=IconLabel("gauge",caption,16,"TextBrush");
-        ToolTip.SetTip(PingAllBtn,checking?.Title ?? (search?"Проверить все группы":"Проверить текущую группу"));
+        bool busy=s.PingingAll || checking!=null;
+        PingAllBtn.IsEnabled=s.Groups.Count>0;
+        var caption=busy?$"Стоп · {s.Check.PingDone}/{s.Check.PingTotal}":search?"Проверить все":"Измерить задержку";
+        PingAllBtn.Content=IconLabel(busy?"x":"gauge",caption,16,"TextBrush");
+        ToolTip.SetTip(PingAllBtn,busy?"Остановить проверку":search?"Проверить все группы":"Проверить текущую группу");
         string key=_viewGroup+"|"+s.Dark+string.Join("|",s.Groups.Select(g=>g.Id+":"+g.Title+":"+g.All.Count));
         if(key==_tabKey)return;
         _tabKey=key;
@@ -286,6 +287,7 @@ public partial class MainWindow
     }
     void CheckVisible()
     {
+        if (_state is {} s && (s.PingingAll || s.Groups.Any(g=>g.Pinging))) { _app.Command("cancelPing"); return; }
         if(!string.IsNullOrWhiteSpace(SearchBox.Text)) _app.Command("pingAll");
         else if(_viewGroup!=null)_app.Command("pingGroup",new JsonObject { ["id"]=_viewGroup });
     }

@@ -63,13 +63,9 @@ public partial class MainWindow : Window
     RotateTransform? _pwSpinTransform;
     ScaleTransform? _haloScale;
     ScaleTransform? _wave1Scale;
-    TranslateTransform? _shimmerTransform;
     bool _rippleActive;
     double _rippleStart = -1;
     const double RippleDurationSec = 0.75;
-    bool _shimmerActive;
-    double _shimmerStart = -1;
-    const double ShimmerDurationSec = 1.35;
 
     // Стабильные кнопки сегментов (чтобы работали скользящие пилюли)
     readonly List<(string Key, Button Btn)> _modeBtns = [];
@@ -79,28 +75,11 @@ public partial class MainWindow : Window
     bool _modeThumbPlaced;
     bool _themeThumbPlaced;
 
-    // Постоянная карточка «Задержка / Входящая / Исходящая» (дизайн Codex) + Count-up
     long _lastLatTarget = -1;
-    double _latStartVal, _latCurrentVal, _latTargetVal;
-    double _latAnimStart = -1;
-    TextBlock? _latValTb;
-    TextBlock? _latUnitTb;
-
-    double _lastDownTarget = -1;
-    double _downStartVal, _downCurrentVal, _downTargetVal;
-    double _downAnimStart = -1;
-    TextBlock? _downValTb;
-    TextBlock? _downUnitTb;
-
-    double _lastUpTarget = -1;
-    double _upStartVal, _upCurrentVal, _upTargetVal;
-    double _upAnimStart = -1;
-    TextBlock? _upValTb;
-    TextBlock? _upUnitTb;
-
-    bool _countUpActive;
-    const double CountUpDurationSec = 0.45;
-
+    TextBlock? _latValTb, _latUnitTb, _downValTb, _downUnitTb, _upValTb, _upUnitTb;
+    readonly List<ServerRowView> _pulseRows = [];
+    Border _downLight = null!, _upLight = null!;
+    bool _latBusy;
     // Кэшированные группы и строки серверов для инкрементального обновления без пересоздания
     sealed class ServerRowView
     {
@@ -111,7 +90,6 @@ public partial class MainWindow : Window
         public required StackPanel ConnPanel { get; init; }
         public required TextBlock PingTb { get; init; }
         public required Border[] Bars { get; init; }
-        public int PingGeneration;
         public required UiServer LatestServer { get; set; }
         public required UiGroup LatestGroup { get; set; }
         public int FlatIdx { get; set; }
@@ -133,7 +111,6 @@ public partial class MainWindow : Window
         public required StackPanel RowsPanel { get; init; }
         public Dictionary<string, ServerRowView> Rows { get; } = new(StringComparer.Ordinal);
         public bool IsOpen { get; set; }
-        public bool WasPinging { get; set; }
         public int AnimGen { get; set; }
         public bool GliderPlaced { get; set; }
         public bool GliderPendingLayout { get; set; }
@@ -328,8 +305,6 @@ public partial class MainWindow : Window
         _rippleStart = -1;
         PwWave1.Opacity = 0;
         PwWave1.IsVisible = false;
-        SpeedShimmer.Opacity = 0;
-        SpeedShimmer.IsVisible = false;
     }
 
     void PlayWindowEntrance()
@@ -409,8 +384,6 @@ public partial class MainWindow : Window
         _wave1Scale = new ScaleTransform(1, 1);
         PwWave1.RenderTransform = _wave1Scale;
 
-        _shimmerTransform = new TranslateTransform(-160, 0);
-        SpeedShimmer.RenderTransform = _shimmerTransform;
 
         _pwSpinTransform = new RotateTransform(0, 54, 54);
         PwSpinner.RenderTransform = _pwSpinTransform;
@@ -428,7 +401,7 @@ public partial class MainWindow : Window
     {
         bool need = CanAnimate && (
             (_state is { } s && (s.State == "Connecting" || s.Updates.Busy))
-            || _countUpActive || _rippleActive || _shimmerActive);
+            || _rippleActive || ((_pulseRows.Count>0 || _latBusy) && _app.Settings.OrbitMotion));
         if (need && !_animTimer.IsEnabled) _animTimer.Start();
         else if (!need && _animTimer.IsEnabled) _animTimer.Stop();
     }
@@ -461,57 +434,24 @@ public partial class MainWindow : Window
             }
         }
 
-        if (_shimmerActive && _shimmerTransform is not null)
+        if (_app.Settings.OrbitMotion)
         {
-            double w = SmartTilesRow.Bounds.Width > 0 ? SmartTilesRow.Bounds.Width : 300;
-            double elapsed = _animPhase - _shimmerStart;
-            if (elapsed < 0) elapsed = 0;
-            double t = (elapsed % ShimmerDurationSec) / ShimmerDurationSec;
-            double eased = 1.0 - Math.Pow(1.0 - t, 2.2);
-            _shimmerTransform.X = -150 + (w + 190) * eased;
-            SpeedShimmer.Opacity = Math.Sin(Math.PI * t);
+            if (_latBusy && _latValTb != null) _latValTb.Opacity=.8+.2*Math.Cos(_animPhase*6);
+            double center = 8*(_animPhase%1.25)/1.25-2;
+            foreach (var row in _pulseRows)
+                for(int i=0;i<5;i++)
+                {
+                    double t=Math.Max(0,1-Math.Abs(center-i)/1.45);
+                    row.Bars[i].Opacity=.25+.75*t*t*(3-2*t);
+                }
         }
-        else if (SpeedShimmer.IsVisible)
-        {
-            SpeedShimmer.Opacity = 0;
-            SpeedShimmer.IsVisible = false;
-        }
-
         if (_state.State == "Connecting" && _pwSpinTransform is not null)
             _pwSpinTransform.Angle = (_animPhase * 380) % 360;
 
         if (_state.Updates.Busy && _updSpinTransform is not null)
             _updSpinTransform.Angle = (_animPhase * 300) % 360;
 
-        if (_countUpActive)
-        {
-            bool anyRunning = false;
-            anyRunning |= StepCountUp(ref _latAnimStart, _latStartVal, _latTargetVal, ref _latCurrentVal, _latValTb);
-            anyRunning |= StepCountUp(ref _downAnimStart, _downStartVal, _downTargetVal, ref _downCurrentVal, _downValTb);
-            anyRunning |= StepCountUp(ref _upAnimStart, _upStartVal, _upTargetVal, ref _upCurrentVal, _upValTb);
-            _countUpActive = anyRunning;
-        }
-
         UpdateAnimTimer();
-    }
-
-    bool StepCountUp(ref double startTime, double startVal, double targetVal, ref double currentVal, TextBlock? tb)
-    {
-        if (startTime < 0) return false;
-        double elapsed = _animPhase - startTime;
-        if (elapsed < 0) elapsed = 0;
-        double t = Math.Clamp(elapsed / CountUpDurationSec, 0, 1);
-        double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
-        currentVal = startVal + (targetVal - startVal) * eased;
-        if (tb is not null)
-            tb.Text = Math.Round(currentVal).ToString(CultureInfo.InvariantCulture);
-        if (t >= 1.0)
-        {
-            currentVal = targetVal;
-            startTime = -1;
-            return false;
-        }
-        return true;
     }
 
     void OnTopBarPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -886,10 +826,7 @@ public partial class MainWindow : Window
             PwWave1.IsVisible = false;
             PwWave2.Opacity = 0;
             PwWave2.IsVisible = false;
-            _shimmerActive = false;
-            SpeedShimmer.Opacity = 0;
-            SpeedShimmer.IsVisible = false;
-            ResetCountUp();
+            _lastLatTarget=-1; _latBusy=false;
         }
         _prevVpnState = s.State;
 
@@ -980,6 +917,7 @@ public partial class MainWindow : Window
 
         // Список серверов
         RenderGroups(s);
+        UpdateAnimTimer();
 
         // Диалоги
         SetToggle(TgIpv6, TgIpv6Knob, s.BlockIpv6);
@@ -1016,41 +954,21 @@ public partial class MainWindow : Window
         AboutXray.Text = "Xray " + s.Xray;
     }
 
-    void ResetCountUp()
-    {
-        _lastLatTarget = -1;
-        _lastDownTarget = -1;
-        _lastUpTarget = -1;
-        _latAnimStart = -1;
-        _downAnimStart = -1;
-        _upAnimStart = -1;
-        _latCurrentVal = 0;
-        _downCurrentVal = 0;
-        _upCurrentVal = 0;
-        _countUpActive = false;
-    }
+    static Border MetricLight(Color color) => new Border {
+        IsHitTestVisible=false, CornerRadius=new CornerRadius(14), Opacity=0,
+        Background=new RadialGradientBrush { GradientStops=new GradientStops {
+            new GradientStop(color,0), new GradientStop(Color.FromArgb(0,color.R,color.G,color.B),1)
+        }}
+    };
 
-    string StartOrContinueCountUp(double newTarget, ref double lastTarget, ref double startVal, ref double currentVal, ref double animStart)
+    void Illuminate(Border light, bool active)
     {
-        if (!_animationsEnabled)
-        {
-            lastTarget = newTarget;
-            currentVal = newTarget;
-            animStart = -1;
-            return Math.Round(newTarget).ToString(CultureInfo.InvariantCulture);
-        }
-        if (Math.Abs(newTarget - lastTarget) > 0.01)
-        {
-            startVal = lastTarget >= 0 ? currentVal : 0;
-            lastTarget = newTarget;
-            animStart = _animPhase;
-            _countUpActive = true;
-            UpdateAnimTimer();
-            return Math.Round(startVal).ToString(CultureInfo.InvariantCulture);
-        }
-        return Math.Round(animStart >= 0 ? currentVal : newTarget).ToString(CultureInfo.InvariantCulture);
+        if (!CanAnimate || !_app.Settings.OrbitMotion) light.Transitions=null;
+        else light.Transitions ??= new Transitions { new DoubleTransition {
+            Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(280), Easing=new CubicEaseOut()
+        }};
+        light.Opacity=active?1:0;
     }
-
     void SetupSmartTiles()
     {
         LatencyTileBtn.Content = BuildMetricColumn("Задержка", out _latValTb, out _latUnitTb, "мс");
@@ -1062,6 +980,11 @@ public partial class MainWindow : Window
         var upCol = BuildMetricColumn("Отдача", out _upValTb, out _upUnitTb, "Мбит/с", "arrUpOpen", "UpBrush");
         Grid.SetColumn(divider, 1);
         Grid.SetColumn(upCol, 2);
+        _downLight=MetricLight(Color.FromArgb(64,39,229,174));
+        _upLight=MetricLight(Color.FromArgb(68,86,163,255));
+        Grid.SetColumn(_upLight,2);
+        speeds.Children.Add(_downLight);
+        speeds.Children.Add(_upLight);
         speeds.Children.Add(downCol);
         speeds.Children.Add(divider);
         speeds.Children.Add(upCol);
@@ -1114,74 +1037,26 @@ public partial class MainWindow : Window
     void RenderSmartTiles(UiState s)
     {
         var via = s.Test ? "прокси" : "VPN";
-        bool checking = s.Health.State == "Checking";
-        bool speeding = s.Check.Speeding;
-
-        if (_latValTb is not null && _latUnitTb is not null)
+        _latBusy = s.Health.State == "Checking";
+        if (!_latBusy || s.Check.Ms>0) _lastLatTarget=s.Check.Ms;
+        void Value(TextBlock? label, TextBlock? unit, double n, bool active)
         {
-            bool hasLat = s.Check.Ms > 0;
-            if (hasLat)
-            {
-                double lastLat = _lastLatTarget;
-                _latTargetVal = s.Check.Ms;
-                _latValTb.Text = StartOrContinueCountUp(s.Check.Ms, ref lastLat, ref _latStartVal, ref _latCurrentVal, ref _latAnimStart);
-                _lastLatTarget = (long)lastLat;
-            }
-            else
-            {
-                _lastLatTarget = -1;
-                _latAnimStart = -1;
-                _latCurrentVal = 0;
-                _latValTb.Text = checking ? "…" : "—";
-            }
-            _latValTb.Bind(TextBlock.ForegroundProperty, _latValTb.GetResourceObservable(hasLat ? "TextBrush" : "MutedBrush"));
-            _latUnitTb.IsVisible = hasLat;
+            if(label==null || unit==null) return;
+            label.Text = n<0 ? "—" : n.ToString("0",CultureInfo.InvariantCulture);
+            label.Foreground=Res(active?"AccBrush":n<0?"MutedBrush":"TextBrush");
+            unit.IsVisible=n>=0;
         }
+        Value(_latValTb,_latUnitTb,_lastLatTarget>0?_lastLatTarget:-1,_latBusy);
+        if (!_latBusy && _latValTb!=null) _latValTb.Opacity=1;
         ToolTip.SetTip(LatencyTileBtn, $"Задержка через {via}\nНажмите для повторного замера");
-
-        SpeedTileBtn.IsEnabled = !speeding;
-        UpdateSpeedColumn(_downValTb, _downUnitTb, s.Check.Down, speeding,
-            ref _lastDownTarget, ref _downStartVal, ref _downCurrentVal, ref _downTargetVal, ref _downAnimStart);
-        UpdateSpeedColumn(_upValTb, _upUnitTb, s.Check.Up, speeding,
-            ref _lastUpTarget, ref _upStartVal, ref _upCurrentVal, ref _upTargetVal, ref _upAnimStart);
-        ToolTip.SetTip(SpeedTileBtn, $"Измерить загрузку и отдачу через {via}");
-
-        bool wantShimmer = (speeding || checking) && CanAnimate;
-        if (wantShimmer && !_shimmerActive)
-        {
-            _shimmerActive = true;
-            _shimmerStart = _animPhase;
-            SpeedShimmer.IsVisible = true;
-            UpdateAnimTimer();
-        }
-        else if (!wantShimmer && _shimmerActive)
-        {
-            _shimmerActive = false;
-            SpeedShimmer.Opacity = 0;
-            SpeedShimmer.IsVisible = false;
-        }
+        bool busy=s.Check.Speeding, receive=busy && s.Check.Phase!=2, send=busy && !receive;
+        Illuminate(_downLight,receive);
+        Illuminate(_upLight,send);
+        Value(_downValTb,_downUnitTb,s.Check.Down,receive);
+        Value(_upValTb,_upUnitTb,s.Check.Up,send);
+        ToolTip.SetTip(SpeedTileBtn,busy?"Остановить замер":$"Измерить загрузку и отдачу через {via}");
+        Avalonia.Automation.AutomationProperties.SetName(SpeedTileBtn,busy?"Остановить замер":"Измерить скорость");
     }
-
-    void UpdateSpeedColumn(TextBlock? valueTb, TextBlock? unitTb, double value, bool speeding,
-        ref double last, ref double start, ref double current, ref double target, ref double anim)
-    {
-        if (valueTb is null || unitTb is null) return;
-        bool measured = !speeding && value >= 0;
-        if (measured)
-        {
-            target = value;
-            valueTb.Text = StartOrContinueCountUp(value, ref last, ref start, ref current, ref anim);
-        }
-        else
-        {
-            last = anim = -1;
-            current = 0;
-            valueTb.Text = speeding ? "…" : "—";
-        }
-        valueTb.Bind(TextBlock.ForegroundProperty, valueTb.GetResourceObservable(measured ? "TextBrush" : "MutedBrush"));
-        unitTb.IsVisible = measured;
-    }
-
     void PositionThumb(Grid grid, Border thumb, int index, bool animate)
     {
         double w = grid.Bounds.Width;
@@ -1767,6 +1642,7 @@ public partial class MainWindow : Window
 
     void RenderGroups(UiState s)
     {
+        _pulseRows.Clear();
         _rowsFlat.Clear();
 
         var q = (SearchBox.Text ?? "").Trim().ToLowerInvariant();
@@ -1817,8 +1693,6 @@ public partial class MainWindow : Window
             BindRes(gv.MetaTb, TextBlock.ForegroundProperty, g.Pinging ? "AccTextBrush" : "MutedBrush");
             ToolTip.SetTip(gv.MetaTb, !g.Pinging && !string.IsNullOrEmpty(g.PingMore) ? g.PingMore : null);
 
-            bool pingJustFinished = !isNew && gv.WasPinging && !g.Pinging;
-            gv.WasPinging = g.Pinging;
 
             bool open = true;
             if (isNew)
@@ -1848,7 +1722,6 @@ public partial class MainWindow : Window
                     gv.Rows[srv.Link] = rv;
                     gv.RowsPanel.Children.Add(rv.Btn);
                 }
-                var previousMs = rv.LatestServer.Ms;
                 rv.LatestServer = srv;
                 rv.LatestGroup = g;
 
@@ -1878,22 +1751,12 @@ public partial class MainWindow : Window
                     : $"Последняя проверка сервера: {(srv.Age is < 1 ? "только что" : $"{srv.Age} мин назад")}");
 
                 rv.PingTb.Opacity=targetOpacity;
-                if(pingJustFinished && show && CanAnimate && _app.Settings.OrbitMotion && rowOrderIdx<12 && srv.Ms is long measured && measured>0){
-                    int epoch=++rv.PingGeneration;
-                    long start=Environment.TickCount64+Math.Max(0,rowOrderIdx)*32;
-                    var anim=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(32)};
-                    anim.Tick+=(_,_)=>{
-                        if(epoch!=rv.PingGeneration || rv.LatestServer.Link!=srv.Link || rv.LatestServer.Ms!=measured){
-                            anim.Stop();foreach(var segment in rv.Bars)segment.Opacity=1;return;
-                        }
-                        double f=CanAnimate && rv.Btn.IsVisible && _app.Settings.OrbitMotion
-                            ? Math.Clamp((Environment.TickCount64-start)/420d,0d,1d) : 1;
-                        if(previousMs is long old && old>0)rv.PingTb.Text=$"{Math.Round(old+(measured-old)*(1-Math.Pow(1-f,3)))} мс";
-                        for(int k=0;k<score;k++)rv.Bars[k].Opacity=Math.Clamp(5*f-k,.13,1);
-                        if(f>=1)anim.Stop();
-                    };
-                    anim.Start();
+                if (g.Pinging && show && open && rowOrderIdx<12 && _app.Settings.OrbitMotion)
+                {
+                    foreach (var segment in rv.Bars) segment.Background=Res("AccBrush");
+                    _pulseRows.Add(rv);
                 }
+                else foreach (var segment in rv.Bars) segment.Opacity=1;
                 if (isActive)
                 {
                     rv.Btn.Classes.Add("sel");

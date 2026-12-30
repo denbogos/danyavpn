@@ -248,6 +248,7 @@ public sealed class TrayApp : IDisposable
                                 Down = down ?? baseState.Check.Down,
                                 Up = up ?? baseState.Check.Up,
                                 Speeding = speeding ?? baseState.Check.Speeding,
+                                Phase = p["phase"]?.GetValue<int>() ?? 0,
                             },
                         };
                         var activeSrv = groups.SelectMany(g => g.All).FirstOrDefault(x => x.Sel || x.Connected);
@@ -481,6 +482,7 @@ public sealed class TrayApp : IDisposable
         _tray.Text = t.Length > 63 ? t[..63] : t;
         if (Vpn.State == VpnState.Error && _lastState != VpnState.Error && !_window.IsVisible)
             _tray.ShowBalloonTip(5000, "DanyaVPN", Vpn.Message, WinForms.ToolTipIcon.Warning);
+        if (Vpn.State != VpnState.On || Vpn.Since != _speedSession) _speedCancel?.Cancel();
         if (Vpn.State != VpnState.On) { _down = _up = -1; _speedLine = ""; _speedAt = ""; if (!_speeding) _line = ""; }
         _lastState = Vpn.State;
         _remoteAgent?.NotifyStateChanged();
@@ -536,6 +538,7 @@ public sealed class TrayApp : IDisposable
                 break;
             case "toggleGroup": { var g = S("id"); Settings.SetCollapsed(g, !Settings.Collapsed(g)); Settings.Save(); break; }
             case "groupMove": Settings.Move(S("id"), m?["dir"]?.GetValue<int>() ?? 0); Settings.Save(); break;
+            case "cancelPing": _pingCancel?.Cancel(); break;
             case "pingAll": Ping(Settings.AllServers().Select(x => x.Link).ToList(), "all"); break;
             case "pingGroup":
             {
@@ -712,56 +715,86 @@ public sealed class TrayApp : IDisposable
         catch (Exception ex) { _window.Toast("Не удалось прочитать файл: " + ex.Message); }
     }
 
-    void Ping(List<string> links, string group)
+    CancellationTokenSource? _pingCancel, _speedCancel;
+    int _pingDone, _pingTotal, _phase;
+    DateTime? _speedSession;
+    bool _checkAfter;
+
+    async void Ping(List<string> links, string group)
     {
-        if (_pinging is not null) { _window.Toast("Уже проверяю…"); return; }
+        if (_pinging != null) return;
         if (links.Count == 0) { _window.Toast("Сначала добавьте сервер"); return; }
+        using var run = new CancellationTokenSource();
+        _pingCancel = run;
         _pinging = group;
-        _ = Task.Run(async () =>
-        {
-            var r = await Probe.PingAll(links);
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (var kv in r) Settings.SetPing(kv.Key, kv.Value, now);
-            Settings.Save();
-            Dispatcher.UIThread.Post(() =>
-            {
-                _pinging = null;
-                if (Settings.IsAuto && Vpn.State == VpnState.On)
-                {
-                    var nextTop = Settings.TopAutoCandidates(3).Select(x => x.Link).ToList();
-                    if (!nextTop.SequenceEqual(Vpn.ActiveAutoLinks, StringComparer.Ordinal))
-                        Vpn.Reconnect();
-                }
-                _window.Push(StateForUi());
-            });
-        });
+        _pingDone = 0;
+        _pingTotal = links.Distinct().Count();
         PushUi();
+        try
+        {
+            var results = await Task.Run(() => Probe.PingAll(links, run.Token, n =>
+                Dispatcher.UIThread.Post(() => {
+                    if (_pingCancel != run || run.IsCancellationRequested) return;
+                    _pingDone = n;
+                    PushUi();
+                })));
+            if (run.IsCancellationRequested) return;
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (var kv in results) Settings.SetPing(kv.Key, kv.Value, now);
+            Settings.Save();
+            if (Settings.IsAuto && Vpn.State == VpnState.On)
+            {
+                var nextTop = Settings.TopAutoCandidates(3).Select(x => x.Link).ToList();
+                if (!nextTop.SequenceEqual(Vpn.ActiveAutoLinks, StringComparer.Ordinal))
+                    Vpn.Reconnect();
+            }
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested) { }
+        catch { _window.Toast("Не удалось проверить задержку"); }
+        finally { _pinging = null; _pingCancel = null; PushUi(); }
     }
 
     void Check()
     {
+        if (_speeding) { _checkAfter = true; _window.Toast("Проверю задержку после замера скорости"); return; }
         SetLine("", "");
         Vpn.StartHealthCheck();
     }
 
-    void Speed()
+    async void Speed()
     {
-        if (_speeding) return;
-        _speeding = true; _down = _up = -1; _speedLine = ""; _speedAt = "";
-        SetLine("Меряю скорость… (до 20 секунд)", "");
-        _ = Task.Run(async () =>
+        if (_speedCancel != null) { _speedCancel.Cancel(); return; }
+        if (Vpn.State != VpnState.On) return;
+        using var run = new CancellationTokenSource();
+        _speedCancel = run;
+        _speedSession = Vpn.Since;
+        var previous = (_down, _up, _speedAt, _speedLine);
+        _speeding = true; _phase = 1; _down = _up = -1; _speedLine = _speedAt = "";
+        SetLine("", "");
+        try
         {
-            var (d, u) = await Probe.Speed();
-            Dispatcher.UIThread.Post(() =>
-            {
-                _speeding = false; _down = d; _up = u;
-                if (d < 0 && u < 0) SetLine("Скорость измерить не удалось. Подключение при этом не разорвано", "err");
-                else { _speedAt = DateTime.Now.ToString("HH:mm"); _speedLine = $"Измерено в {_speedAt} · {Vpn.ServerName}"; SetLine("", ""); }
-            });
-        });
-        PushUi();
+            var (d, u) = await Task.Run(() => Probe.Speed(run.Token, (phase, down, up) =>
+                Dispatcher.UIThread.Post(() => {
+                    if (_speedCancel != run || run.IsCancellationRequested || Vpn.Since != _speedSession) return;
+                    _phase = phase; _down = down; _up = up;
+                    PushUi();
+                })));
+            if (run.IsCancellationRequested || Vpn.Since != _speedSession || Vpn.State != VpnState.On) return;
+            _down = d; _up = u;
+            if (d < 0 && u < 0) SetLine("Скорость измерить не удалось", "err");
+            else { _speedAt = DateTime.Now.ToString("HH:mm"); _speedLine = $"Измерено в {_speedAt} · {Vpn.ServerName}"; }
+        }
+        catch { _down = _up = -1; if (!run.IsCancellationRequested) SetLine("Ошибка замера скорости", "err"); }
+        finally
+        {
+            bool same = Vpn.State == VpnState.On && Vpn.Since == _speedSession;
+            if (same && run.IsCancellationRequested) (_down, _up, _speedAt, _speedLine) = previous;
+            _speedCancel = null; _speeding = false; _phase = 0;
+            if (_checkAfter && same) Check();
+            _checkAfter = false;
+            PushUi();
+        }
     }
-
     void SetLine(string text, string kind) { _line = text; _lineKind = kind; PushUi(); }
 
     void AddText(string text)
@@ -954,7 +987,7 @@ public sealed class TrayApp : IDisposable
             Test: Vpn.TestSocksPort > 0,
             TestPort: Vpn.TestSocksPort,
             Health: new UiHealth(Vpn.HealthTitle, Vpn.Health.ToString(), Vpn.HealthDetail, Vpn.CheckedAt?.ToString("HH:mm") ?? ""),
-            Check: new UiCheck(Vpn.CheckMs, _down, _up, _speeding, _line, _lineKind, _speedLine, _speedAt, Vpn.CheckedAt?.ToString("HH:mm") ?? ""),
+            Check: new UiCheck(Vpn.CheckMs, _down, _up, _speeding, _line, _lineKind, _speedLine, _speedAt, Vpn.CheckedAt?.ToString("HH:mm") ?? "", _phase, _pingDone, _pingTotal),
             Groups: groups,
             Updates: new UiUpdates(Settings.AutoUpdates, _updating, HasUpdate, _updateText, _pending?.Release.Version ?? _pendingPublic?.Version ?? ""),
             Geo: new UiGeo(GeoAssets.ActiveSource(VpnService.CoreDir), Ago(Settings.GeoUpdatedAt)),

@@ -18,7 +18,7 @@ public static class Probe
     const int BasePort = 20100;
 
     /// <summary>Пинг серверов: ссылка → мс (-1 — нет связи).</summary>
-    public static async Task<Dictionary<string, long>> PingAll(IList<string> rawLinks, CancellationToken ct = default)
+    public static async Task<Dictionary<string, long>> PingAll(IList<string> rawLinks, CancellationToken ct = default, Action<int>? progress = null)
     {
         var res = new Dictionary<string, long>();
         var links = new List<Link>();
@@ -27,11 +27,12 @@ public static class Probe
         {
             try { links.Add(Link.Parse(r)); raws.Add(r); } catch { res[r] = -1; }
         }
-        if (links.Count == 0) return res;
+        if (res.Count > 0) progress?.Invoke(res.Count); if (links.Count == 0) return res;
         var nic = PhysicalNic();
         // По 40 серверов за раз — короче конфиг; не больше 6 одновременных проверок (без «шторма» соединений)
         for (int start = 0; start < links.Count; start += 40)
         {
+            ct.ThrowIfCancellationRequested();
             var part = links.Skip(start).Take(40).ToList();
             var partRaw = raws.Skip(start).Take(40).ToList();
             var cfg = XrayConfig.Probe(part, BasePort);
@@ -52,15 +53,15 @@ public static class Probe
                 if (p.HasExited)
                 {
                     // Конфиг целиком не принят (какая-то ссылка «ломает» ядро) — проверяем по одному
-                    if (part.Count == 1) res[partRaw[0]] = -1;
-                    else foreach (var raw in partRaw) res[raw] = (await PingAll([raw], ct)).GetValueOrDefault(raw, -1);
+                    if (part.Count == 1) { res[partRaw[0]] = -1; progress?.Invoke(res.Count); }
+                    else foreach (var raw in partRaw) { ct.ThrowIfCancellationRequested(); res[raw] = (await PingAll([raw], ct)).GetValueOrDefault(raw, -1); progress?.Invoke(res.Count); }
                     continue;
                 }
                 using var sem = new SemaphoreSlim(6);
                 var tasks = part.Select(async (_, i) =>
                 {
                     await sem.WaitAsync(ct);
-                    try { var ms = await Latency(BasePort + i, ct); lock (res) res[partRaw[i]] = ms; }
+                    try { var ms = await Latency(BasePort + i, ct); lock (res) { res[partRaw[i]] = ms; progress?.Invoke(res.Count); } }
                     finally { sem.Release(); }
                 }).ToList();
                 await Task.WhenAll(tasks);
@@ -164,7 +165,7 @@ public static class Probe
     }
 
     /// <summary>Скорость через VPN (Мбит/с): вниз ≤ 5 с / 25 МБ, вверх ≤ 4 с / 8 МБ.</summary>
-    public static async Task<(double down, double up)> Speed(CancellationToken ct = default)
+    public static async Task<(double down, double up)> Speed(CancellationToken ct = default, Action<int,double,double>? report = null)
     {
         double down = -1, up = -1;
         using var h = Client(XrayConfig.SpdPort, TimeSpan.FromSeconds(20));
@@ -175,12 +176,17 @@ public static class Probe
             {
                 await using var s = await r.Content.ReadAsStreamAsync(ct);
                 var buf = new byte[1 << 16];
-                long bytes = 0;
+                long bytes = 0, nextSample = 180;
                 var sw = Stopwatch.StartNew();
                 int n;
                 while ((n = await s.ReadAsync(buf, ct)) > 0)
                 {
                     bytes += n;
+                    if (sw.ElapsedMilliseconds >= nextSample)
+                    {
+                        report?.Invoke(1, bytes * .008 / sw.Elapsed.TotalMilliseconds, -1);
+                        nextSample = sw.ElapsedMilliseconds + 180;
+                    }
                     if (sw.ElapsedMilliseconds >= 5000) break;
                 }
                 sw.Stop();
@@ -191,6 +197,8 @@ public static class Probe
         catch { }
         try
         {
+            if (ct.IsCancellationRequested) return (-1,-1);
+            report?.Invoke(2, down, -1);
             if (down < 0)
             {
                 try
@@ -199,7 +207,7 @@ public static class Probe
                 }
                 catch { }
             }
-            var content = new TimedUploadContent(8_000_000, 4000);
+            var content = new TimedUploadContent(8_000_000, 4000, rate => report?.Invoke(2, down, rate));
             using var r = await h.PostAsync("https://speed.cloudflare.com/__up", content, ct);
             var elapsedSec = content.StartTimestamp > 0
                 ? Stopwatch.GetElapsedTime(content.StartTimestamp).TotalSeconds
@@ -211,7 +219,7 @@ public static class Probe
         return (down, up);
     }
 
-    sealed class TimedUploadContent(int maxBytes, int limitMs) : HttpContent
+    sealed class TimedUploadContent(int maxBytes, int limitMs, Action<double> sample) : HttpContent
     {
         public long SentBytes { get; private set; }
         public long StartTimestamp { get; private set; }
@@ -228,13 +236,19 @@ public static class Probe
         protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token)
         {
             var buf = new byte[1 << 16];
-            long sent = 0;
+            long sent = 0; double nextSample = 180;
             StartTimestamp = Stopwatch.GetTimestamp();
             while (sent < maxBytes && Stopwatch.GetElapsedTime(StartTimestamp).TotalMilliseconds < limitMs)
             {
                 var n = (int)Math.Min(buf.Length, maxBytes - sent);
                 await stream.WriteAsync(buf.AsMemory(0, n), token);
                 sent += n;
+                double elapsed = Stopwatch.GetElapsedTime(StartTimestamp).TotalMilliseconds;
+                if (elapsed >= nextSample)
+                {
+                    sample(sent * .008 / elapsed);
+                    nextSample = elapsed + 180;
+                }
             }
             await stream.FlushAsync(token);
             SentBytes = sent;

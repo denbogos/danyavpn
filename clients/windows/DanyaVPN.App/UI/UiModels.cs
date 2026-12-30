@@ -38,7 +38,7 @@ public sealed record UiAutoCandidate(string Link, string Flag, string Name, long
 
 public sealed record UiHealth(string Title, string State, string Detail, string At);
 
-public sealed record UiCheck(long Ms, double Down, double Up, bool Speeding, string Line, string Kind, string SpeedLine, string SpeedAt, string At);
+public sealed record UiCheck(long Ms, double Down, double Up, bool Speeding, string Line, string Kind, string SpeedLine, string SpeedAt, string At, int Phase=0, int PingDone=0, int PingTotal=0);
 
 public sealed record UiGroup(
     string Id,
