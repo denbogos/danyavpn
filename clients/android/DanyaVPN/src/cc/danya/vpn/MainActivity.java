@@ -89,7 +89,14 @@ public final class MainActivity extends Activity {
     private PowerButton power;
     private FrameLayout heroWrap;
     private RimSweepView rimSweep;
-    private ShimmerView spdShimmer;
+    private LinearLayout speedTarget;
+    private static ViaVpn.CancelToken speedToken;
+    private static int speedPhase;
+    private static long speedSession;
+    private boolean probing, queuedLatency;
+    private Runnable queuedGroup;
+    private String probeNote = "";
+    private final Runnable clearProbe = () -> { probeNote=""; if (this.foreground) render(); };
     private String lastStatusText = "";
     private ValueAnimator pingSpinAnim, pillPulseAnim;
     private DanyaVpnService.State lastRenderedState;
@@ -100,15 +107,15 @@ public final class MainActivity extends Activity {
     private LinearLayout heroCard, subRow, metricsPanel, metricsSummaryRow;
     private FlagView subFlag;
     private LinearLayout smartTiles, serverBox, modeRow, searchRow;
-    private View latDot, spdSep, summaryDot, countdownFill;
-    private TextView latValTb, latUnitTb, spdDownVal, spdUpVal, summaryLatTb, summaryActionTb, spdWaitTb;
+    private View latDot, spdSep, summaryDot;
+    private TextView latValTb, latUnitTb, spdDownVal, spdUpVal, summaryLatTb, summaryActionTb;
     private LinearLayout spdValsBox;
     private FrameLayout modeWrap;
     private View modeThumb;
     private int lastModeIdx = -1;
     private long lastLatTarget = -1;
     private double lastDownTarget = -1, lastUpTarget = -1;
-    private ValueAnimator latAnim, downAnim, upAnim, countdownAnim;
+    private ValueAnimator latAnim, downAnim, upAnim;
     private static boolean metricsExpanded;
     private static final long METRICS_HIDE_MS = 6000L;
     private final Runnable hideMetricsTask = () -> collapseMetrics(true);
@@ -232,7 +239,6 @@ public final class MainActivity extends Activity {
         updateMotionPolicy();
         DanyaVpnService.listeners.add(refresh);
         if (power != null) power.setVisible(true);
-        if (spdShimmer != null) spdShimmer.setRunning(DanyaVpnService.state == DanyaVpnService.State.ON && speeding && effectsAllowed());
         if (pillPulseAnim != null && DanyaVpnService.state == DanyaVpnService.State.ON && animatorsEnabled()) {
             if (!pillPulseAnim.isStarted()) pillPulseAnim.start();
             else if (pillPulseAnim.isPaused()) pillPulseAnim.resume();
@@ -253,7 +259,6 @@ public final class MainActivity extends Activity {
         DanyaVpnService.listeners.remove(refresh);
         if (power != null) power.setVisible(false);
         if (rimSweep != null) rimSweep.stop();
-        if (spdShimmer != null) spdShimmer.setRunning(false);
         if (pillPulseAnim != null && pillPulseAnim.isRunning()) pillPulseAnim.pause();
         if (pingSpinAnim != null && pingSpinAnim.isRunning()) pingSpinAnim.pause();
         cancelMetricAnims();
@@ -382,7 +387,6 @@ public final class MainActivity extends Activity {
         lastMotionAllowed=allowed;
         if (power!=null) power.syncAnimation();
         if (!allowed && rimSweep!=null) rimSweep.stop();
-        if (spdShimmer!=null) spdShimmer.setRunning(allowed && speeding && DanyaVpnService.state==DanyaVpnService.State.ON);
         syncPingSpin(allowed && pinging);
     }
     @Override public void onWindowFocusChanged(boolean focus){
@@ -719,20 +723,29 @@ public final class MainActivity extends Activity {
         metricsSummaryRow.setGravity(Gravity.CENTER);
         metricsSummaryRow.setMinimumHeight(dp(44));
         metricsSummaryRow.setPadding(dp(8), dp(4), dp(8), dp(4));
-        metricsSummaryRow.setClickable(true);
-        metricsSummaryRow.setFocusable(true);
-        metricsSummaryRow.setOnClickListener(v -> triggerMeasureFromHero());
+        LinearLayout latencyAction = new LinearLayout(this);
+        latencyAction.setGravity(Gravity.CENTER);
+        latencyAction.setMinimumWidth(dp(68));
+        latencyAction.setMinimumHeight(dp(44));
+        latencyAction.setOnClickListener(v -> requestLatency());
+        latencyAction.setFocusable(true);
+        metricsSummaryRow.addView(latencyAction);
         summaryDot = new View(this);
         GradientDrawable sDotBg = new GradientDrawable();
         sDotBg.setShape(GradientDrawable.OVAL);
         sDotBg.setColor(cDim);
         summaryDot.setBackground(sDotBg);
-        metricsSummaryRow.addView(summaryDot, new LinearLayout.LayoutParams(dp(6), dp(6)));
+        latencyAction.addView(summaryDot, new LinearLayout.LayoutParams(dp(6), dp(6)));
         summaryLatTb = tnum(text("—", 12f, cText, fMedium));
         summaryLatTb.setPadding(dp(5), 0, 0, 0);
-        metricsSummaryRow.addView(summaryLatTb);
+        latencyAction.addView(summaryLatTb);
         metricsSummaryRow.addView(text(" · ", 12f, cDim, fRegular));
         summaryActionTb = text("Измерить скорость ›", 12f, cAccentText, fMedium);
+        summaryActionTb.setMinimumHeight(dp(44));
+        summaryActionTb.setGravity(Gravity.CENTER);
+        summaryActionTb.setPadding(dp(6),0,dp(6),0);
+        summaryActionTb.setOnClickListener(v -> triggerMeasureFromHero());
+        summaryActionTb.setFocusable(true);
         metricsSummaryRow.addView(summaryActionTb);
         heroCard.addView(metricsSummaryRow, lp(MATCH, WRAP, 5));
 
@@ -753,7 +766,7 @@ public final class MainActivity extends Activity {
         latTile.setGravity(Gravity.CENTER_VERTICAL);
         latTile.setClickable(true);
         latTile.setFocusable(true);
-        latTile.setOnClickListener(v -> triggerMeasureFromHero());
+        latTile.setOnClickListener(v -> requestLatency());
         LinearLayout latTop = new LinearLayout(this);
         latTop.setGravity(Gravity.CENTER);
         latDot = new View(this);
@@ -762,7 +775,7 @@ public final class MainActivity extends Activity {
         dotBg.setColor(cDim);
         latDot.setBackground(dotBg);
         latTop.addView(latDot, new LinearLayout.LayoutParams(dp(6), dp(6)));
-        TextView latLbl = text("Задержка", 10.5f, cDim, fMedium);
+        TextView latLbl = text("Задержка", 11f, cMuted, fMedium);
         latLbl.setPadding(dp(5), 0, 0, 0);
         latLbl.setSingleLine(true);
         latTop.addView(latLbl);
@@ -773,16 +786,15 @@ public final class MainActivity extends Activity {
         latValTb = tnum(text("—", 18, cDim, fBold));
         latValTb.setLetterSpacing(-0.02f);
         latMid.addView(latValTb);
-        latUnitTb = text(" мс", 10.5f, cDim, fMedium);
+        latUnitTb = text(" мс", 10.5f, cMuted, fMedium);
         latUnitTb.setPadding(dp(2), 0, 0, dp(2));
         latMid.addView(latUnitTb);
         latTile.addView(latMid, lp(MATCH, WRAP, 4));
         LinearLayout.LayoutParams latLp = new LinearLayout.LayoutParams(0, MATCH, 0.32f);
         smartTiles.addView(latTile, latLp);
-        // Правая плитка (62%): Скорость · Мбит/с (без ↻, ↓ | ↑ в одну строку, мягкий шиммер при замере, без спарклайна)
-        FrameLayout spdWrap = new FrameLayout(this);
-        spdWrap.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+        // Tap either speed column to start or stop the transfer.
         LinearLayout spdTile = new LinearLayout(this);
+        speedTarget = spdTile;
         spdTile.setOrientation(LinearLayout.VERTICAL);
         spdTile.setMinimumHeight(dp(56));
         spdTile.setPadding(dp(1), dp(7), dp(1), dp(7));
@@ -800,33 +812,8 @@ public final class MainActivity extends Activity {
         spdValsBox.addView(speedColumn("↑ ", "Отдача", cUp, spdUpVal), new LinearLayout.LayoutParams(0, WRAP, 1));
         spdTile.addView(spdValsBox, lp(MATCH, WRAP, 0));
 
-        spdWaitTb = text("Измеряю…", 12.5f, cMuted, fMedium);
-        spdWaitTb.setVisibility(View.GONE);
-        spdTile.addView(spdWaitTb, lp(MATCH, WRAP, 4));
-
-        spdWrap.addView(spdTile, new FrameLayout.LayoutParams(MATCH, MATCH));
-        if (spdShimmer != null) spdShimmer.setRunning(false);
-        spdShimmer = new ShimmerView(this);
-        spdShimmer.setVisibility(View.GONE);
-        spdWrap.addView(spdShimmer, new FrameLayout.LayoutParams(MATCH, MATCH));
-
-        smartTiles.addView(spdWrap, new LinearLayout.LayoutParams(0, MATCH, 0.68f));
+        smartTiles.addView(spdTile, new LinearLayout.LayoutParams(0, WRAP, .68f));
         metricsPanel.addView(smartTiles, new LinearLayout.LayoutParams(MATCH, WRAP));
-
-        FrameLayout countdownTrack = new FrameLayout(this);
-        GradientDrawable trackBg = new GradientDrawable();
-        trackBg.setColor(cLine);
-        trackBg.setCornerRadius(dp(2));
-        countdownTrack.setBackground(trackBg);
-        countdownFill = new View(this);
-        GradientDrawable fillBg = new GradientDrawable();
-        fillBg.setColor(cAccent);
-        fillBg.setCornerRadius(dp(2));
-        countdownFill.setBackground(fillBg);
-        countdownFill.setPivotX(0f);
-        countdownTrack.addView(countdownFill, new FrameLayout.LayoutParams(MATCH, MATCH));
-        metricsPanel.addView(countdownTrack, lp(MATCH, dp(2), 6));
-
         metricsPanel.setVisibility(View.GONE);
         heroCard.addView(metricsPanel, lp(MATCH, WRAP, 7));
 
@@ -1124,7 +1111,8 @@ public final class MainActivity extends Activity {
         if (power == null) return;
         DanyaVpnService.State st = DanyaVpnService.state;
         boolean on = st == DanyaVpnService.State.ON, wait = st == DanyaVpnService.State.CONNECTING;
-        power.setSpeeding(on && speeding);
+        if (speeding && (!on || speedSession!=DanyaVpnService.since)) stopSpeed();
+        if (!on) { probeNote="";queuedLatency=false;queuedGroup=null; }
         power.syncAnimation();
         power.invalidate();
         power.setContentDescription(on ? "Выключить VPN" : wait ? "Отменить подключение" : "Включить VPN");
@@ -1132,7 +1120,6 @@ public final class MainActivity extends Activity {
             if (rimSweep != null && effectsAllowed()) rimSweep.play();
         }
         lastRenderedState = st;
-        if (spdShimmer != null) spdShimmer.setRunning(on && speeding && effectsAllowed());
         syncPillPulse(false);
         if (splitPill != null) {
             boolean split = !"full".equals(prefs.mode());
@@ -1198,18 +1185,20 @@ public final class MainActivity extends Activity {
             cancelMetricAnims();
         } else {
             long checkMs = DanyaVpnService.checkMs;
-            boolean checking = DanyaVpnService.health == DanyaVpnService.Health.CHECKING;
+            boolean checking = probing || DanyaVpnService.health == DanyaVpnService.Health.CHECKING;
             boolean failed = DanyaVpnService.health == DanyaVpnService.Health.FAILED;
             int dotCol = checking ? cDim : (failed || checkMs < 0) ? cErr : checkMs > 0 ? msColor(checkMs) : cDim;
             if (summaryDot.getBackground() instanceof GradientDrawable) ((GradientDrawable) summaryDot.getBackground()).setColor(dotCol);
-            summaryLatTb.setText(checkMs > 0 ? checkMs + NB + "мс" : checking ? "…" : "—");
-            summaryLatTb.setTextColor(checkMs > 0 ? cText : cDim);
+            summaryLatTb.setText(probing ? "…" : !failed && checkMs > 0 ? checkMs + NB + "мс" : checking ? "…" : "—");
+            summaryLatTb.setTextColor(checkMs > 0 ? cText : cMuted);
+            ((View)summaryLatTb.getParent()).setContentDescription("Проверить задержку VPN, "+summaryLatTb.getText());
+            ((View)latDot.getParent().getParent()).setContentDescription("Проверить задержку VPN, "+summaryLatTb.getText());
             metricsSummaryRow.setVisibility(metricsExpanded ? View.GONE : View.VISIBLE);
             metricsPanel.setVisibility(metricsExpanded ? View.VISIBLE : View.GONE);
 
             // Левая плитка (38%): Задержка (без ↻ и без времени)
             if (latDot.getBackground() instanceof GradientDrawable) ((GradientDrawable) latDot.getBackground()).setColor(dotCol);
-            if (checkMs > 0) {
+            if (checkMs > 0 && !probing && !failed) {
                 animateNumber(latValTb, checkMs, lastLatTarget, true, 0);
                 lastLatTarget = checkMs;
                 latValTb.setTextColor(cText);
@@ -1222,36 +1211,7 @@ public final class MainActivity extends Activity {
                 latUnitTb.setVisibility(View.GONE);
             }
 
-            // Правая плитка (62%): Скорость · Мбит/с (без ↻, ↓ | ↑ в одну строку)
-            if (speeding) {
-                spdValsBox.setVisibility(View.GONE);
-                spdWaitTb.setVisibility(View.VISIBLE);
-                lastDownTarget = -1;
-                lastUpTarget = -1;
-            } else {
-                spdValsBox.setVisibility(View.VISIBLE);
-                spdWaitTb.setVisibility(View.GONE);
-                if (speedDown >= 0) {
-                    animateNumber(spdDownVal, speedDown, lastDownTarget, false, 1);
-                    lastDownTarget = speedDown;
-                    spdDownVal.setTextColor(cText);
-                } else {
-                    if (downAnim != null) { downAnim.cancel(); downAnim = null; }
-                    lastDownTarget = -1;
-                    spdDownVal.setText("—");
-                    spdDownVal.setTextColor(cDim);
-                }
-                if (speedUp >= 0) {
-                    animateNumber(spdUpVal, speedUp, lastUpTarget, false, 2);
-                    lastUpTarget = speedUp;
-                    spdUpVal.setTextColor(cText);
-                } else {
-                    if (upAnim != null) { upAnim.cancel(); upAnim = null; }
-                    lastUpTarget = -1;
-                    spdUpVal.setText("—");
-                    spdUpVal.setTextColor(cDim);
-                }
-            }
+            drawSpeed();
         }
 
         // Под плитками — диагностика ошибок, ход проверок и сообщения Updater
@@ -1260,8 +1220,13 @@ public final class MainActivity extends Activity {
                 ? new SimpleDateFormat("HH:mm", Locale.US).format(new Date(DanyaVpnService.checkedAt)) : "";
         String diagnostic = failed ? DanyaVpnService.healthDetail + " · " + testedAt : "";
         boolean showSpeedNote = on && !speeding && speedNoteKind == 3;
-        String note = !lastCheck.isEmpty() ? lastCheck : !diagnostic.isEmpty() ? diagnostic : showSpeedNote ? speedNote : "";
+        String note = !diagnostic.isEmpty() ? diagnostic : !lastCheck.isEmpty() ? lastCheck :
+                on && !probeNote.isEmpty() ? probeNote : showSpeedNote ? speedNote : "";
+        if(on && speeding && diagnostic.isEmpty()) note = speedCaption();
         checkLine.setText(note);
+        checkLine.setOnClickListener(speeding && !failed ? v -> { stopSpeed(); render(); } : null);
+        checkLine.setClickable(speeding && !failed);
+        checkLine.setMinHeight(speeding ? dp(44) : 0);
         checkLine.setTextColor((!lastCheck.isEmpty() ? lastCheckKind == 3 : failed || speedNoteKind == 3) ? cErr : cMuted);
         checkLine.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
 
@@ -1395,7 +1360,7 @@ public final class MainActivity extends Activity {
     }
 
     private void animateNumber(TextView tv, double target, double prevTarget, boolean isInt, int slot) {
-        if (Math.abs(target - prevTarget) < 0.05) {
+        if (!effectsAllowed() || Math.abs(target - prevTarget) < 0.05) {
             tv.setText(isInt ? String.valueOf(Math.round(target)) : String.format(Locale.US, "%.0f", target));
             return;
         }
@@ -2585,6 +2550,14 @@ public final class MainActivity extends Activity {
 
     // ==================== Действия ====================
 
+    @Override protected void onDestroy() {
+        ui.removeCallbacks(clearProbe);
+        queuedGroup=null;
+        queuedLatency=false;
+        if (speeding) { stopSpeed(); metricsExpanded=false; }
+        super.onDestroy();
+    }
+
     private void toggle() {
         DanyaVpnService.State st = DanyaVpnService.state;
         if (st == DanyaVpnService.State.ON || st == DanyaVpnService.State.CONNECTING) {
@@ -2600,7 +2573,7 @@ public final class MainActivity extends Activity {
     }
 
     private void beginHeroTransition() {
-        if (heroWrap == null || !(heroWrap.getParent() instanceof ViewGroup)) return;
+        if (!effectsAllowed() || heroWrap == null || !(heroWrap.getParent() instanceof ViewGroup)) return;
         AutoTransition tr = new AutoTransition();
         tr.setDuration(240);
         if (modeWrap != null) tr.excludeChildren(modeWrap, true);
@@ -2611,32 +2584,13 @@ public final class MainActivity extends Activity {
 
     private void cancelMetricsAutoHide() {
         ui.removeCallbacks(hideMetricsTask);
-        if (countdownAnim != null) {
-            countdownAnim.cancel();
-            countdownAnim = null;
-        }
     }
 
     private void scheduleMetricsAutoHide() {
         cancelMetricsAutoHide();
-        if (DanyaVpnService.state != DanyaVpnService.State.ON || !metricsExpanded || speeding) return;
-        if (countdownFill != null) {
-            countdownFill.setPivotX(0f);
-            countdownFill.setScaleX(1f);
-            countdownAnim = ValueAnimator.ofFloat(1f, 0f);
-            countdownAnim.setDuration(METRICS_HIDE_MS);
-            countdownAnim.setInterpolator(new LinearInterpolator());
-            countdownAnim.addUpdateListener(a -> {
-                if (countdownFill != null) {
-                    countdownFill.setPivotX(0f);
-                    countdownFill.setScaleX((float) a.getAnimatedValue());
-                }
-            });
-            countdownAnim.start();
-        }
-        ui.postDelayed(hideMetricsTask, METRICS_HIDE_MS);
+        if (foreground && metricsExpanded && !speeding && !probing)
+            ui.postDelayed(hideMetricsTask, METRICS_HIDE_MS);
     }
-
     private void collapseMetrics(boolean animate) {
         cancelMetricsAutoHide();
         if (!metricsExpanded) return;
@@ -2645,62 +2599,166 @@ public final class MainActivity extends Activity {
         render();
     }
 
-    private void triggerMeasureFromHero() {
-        if (DanyaVpnService.state != DanyaVpnService.State.ON) return;
+    private static boolean sameConnection(long session) {
+        return DanyaVpnService.state==DanyaVpnService.State.ON && DanyaVpnService.since==session;
+    }
+
+    private void requestLatency() {
+        if (DanyaVpnService.state!=DanyaVpnService.State.ON || probing) return;
+        if (pinging) { Toast.makeText(this,"Идёт проверка серверов",Toast.LENGTH_SHORT).show(); return; }
+        if (speeding) {
+            queuedLatency=true;
+            render();
+            return;
+        }
+        final long session=DanyaVpnService.since;
+        final long previous=DanyaVpnService.checkedAt;
         cancelMetricsAutoHide();
-        if (!metricsExpanded) {
-            beginHeroTransition();
-            metricsExpanded = true;
-        }
-        if (countdownFill != null) {
-            countdownFill.setPivotX(0f);
-            countdownFill.setScaleX(1f);
-        }
-        lastCheck = "";
-        runSpeed();
+        ui.removeCallbacks(clearProbe);
+        probing=true;
+        probeNote="Проверяю задержку VPN…";
         render();
-    }
-
-    private void speedNote(String s, int kind) { speedNote = s; speedNoteKind = kind; render(); }
-
-    private void runSpeed() {
-        if (speeding) return;
-        speeding = true;
-        speedDown = -1; speedUp = -1;
-        final long session = DanyaVpnService.since;
-        final boolean precise = jade().getBoolean("precise",false);
-        speedNote("Измеряю скорость…", 0);
-        new Thread(() -> {
-            double[] r = {-1, -1};
-            Probe.speeding = true;
+        new Thread(()->{
             try {
-                // Сначала чистый замер задержки (до нагрузки), чтобы тест скорости не раздувал пинг
-                if (DanyaVpnService.health != DanyaVpnService.Health.OK) DanyaVpnService.checkNowSync();
-                if (DanyaVpnService.state == DanyaVpnService.State.ON && DanyaVpnService.since == session)
-                    r = Probe.speed(precise, null, null);
+                if (sameConnection(session)) DanyaVpnService.checkNowSync(true);
+            } catch (RuntimeException ignored) {
+                // A missing result is reported below, never reuse the old value.
             } finally {
-                Probe.speeding = false;
-            }
-            final double[] res = r;
-            ui.post(() -> {
-                speeding = false;
-                if (DanyaVpnService.state != DanyaVpnService.State.ON || DanyaVpnService.since != session) {
-                    speedDown = speedUp = -1;
-                    metricsExpanded = false;
+                ui.post(()->{
+                    probing=false;
+                    probeNote="";
+                    if (isDestroyed()) return;
+                    if (sameConnection(session)) {
+                        boolean fresh=DanyaVpnService.checkedAt>previous && DanyaVpnService.checkMs>0;
+                        probeNote=fresh ? "VPN · "+DanyaVpnService.checkMs+" мс" : "Нет нового замера · повторите";
+                        ui.postDelayed(clearProbe,2300);
+                        scheduleMetricsAutoHide();
+                    }
                     render();
-                    return;
-                }
-                speedDown = res[0]; speedUp = res[1];
-                // Ошибка теста скорости — не отключение VPN
-                if (res[0] < 0 && res[1] < 0) speedNote("Скорость измерить не удалось. Подключение при этом не разорвано", 3);
-                else speedNote("Измерено в " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date()) + " · " + DanyaVpnService.serverHost, 0);
-                if (DanyaVpnService.state == DanyaVpnService.State.ON && metricsExpanded) {
-                    scheduleMetricsAutoHide();
-                }
-            });
-        }, "danya-speed").start();
+                    runQueuedGroup(session);
+                });
+            }
+        },"danya-latency").start();
     }
 
+    private void runQueuedGroup(long session){
+        Runnable pending=queuedGroup;
+        queuedGroup=null;
+        if (pending!=null && sameConnection(session) && foreground) pending.run();
+    }
+
+    private static String rate(double value, boolean active){
+        if (value<0 || !Double.isFinite(value)) return active ? "…" : "—";
+        return value>0 && value<1 ? "<1" : Long.toString(Math.round(value));
+    }
+
+    private String speedCaption(){
+        if (speedToken!=null && speedToken.isCancelled()) return "Останавливаю…";
+        String phase=speedPhase==2 ? "↑ Отдача" : speedPhase==1 ? "↓ Приём" : "Подготовка";
+        return phase+(queuedLatency ? " · пинг следом" : "")+" · Стоп";
+    }
+
+    private void drawSpeed(){
+        boolean down=speeding && speedPhase==1, up=speeding && speedPhase==2;
+        spdDownVal.setText(rate(speedDown,down));
+        spdUpVal.setText(rate(speedUp,up));
+        spdDownVal.setTextColor(speedDown>=0 || down ? cText : cMuted);
+        spdUpVal.setTextColor(speedUp>=0 || up ? cText : cMuted);
+        speedTarget.setContentDescription(speeding ? "Остановить замер скорости" : "Измерить скорость");
+        int phase=speeding ? speedPhase : 0;
+        if (!Integer.valueOf(phase).equals(spdValsBox.getTag())) {
+            spdValsBox.setTag(phase);
+            for (int i=0;i<2;i++) {
+                View column=spdValsBox.getChildAt(i*2);
+                column.setBackground(null);
+                if (phase==i+1) {
+                    GradientDrawable bg=new GradientDrawable();
+                    bg.setCornerRadius(dp(10));
+                    bg.setColor((i==0 ? cAccent : cUp) & 0x00ffffff | 0x1c000000);
+                    column.setBackground(bg);
+                    if (effectsAllowed()) column.animate().alpha(.72f).setDuration(75)
+                        .withEndAction(()->column.animate().alpha(1f).setDuration(160).start()).start();
+                }
+            }
+        }
+    }
+
+    private void stopSpeed(){
+        ViaVpn.CancelToken token=speedToken;
+        if (token==null || token.isCancelled()) return;
+        token.cancel();
+    }
+
+    private void triggerMeasureFromHero() {
+        if (DanyaVpnService.state!=DanyaVpnService.State.ON) return;
+        if (speeding) { stopSpeed();render();return; }
+        if (probing || pinging) {
+            Toast.makeText(this,"Сначала дождитесь проверки задержки",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        cancelMetricsAutoHide();
+        if (!metricsExpanded) { beginHeroTransition();metricsExpanded=true; }
+        lastCheck="";probeNote="";speedNote="";speedNoteKind=0;
+        final long session=DanyaVpnService.since;
+        final boolean precise=jade().getBoolean("precise",false);
+        final ViaVpn.CancelToken token=new ViaVpn.CancelToken();
+        speedSession=session;
+        speedToken=token;
+        speedPhase=0;
+        speedDown=speedUp=-1;
+        speeding=true;
+        render();
+        new Thread(()->{
+            double[] result={-1,-1};
+            Probe.speeding=true;
+            try {
+                if (!token.isCancelled() && sameConnection(session) && DanyaVpnService.health!=DanyaVpnService.Health.OK)
+                    DanyaVpnService.checkNowSync(true);
+                if (!token.isCancelled() && sameConnection(session)) {
+                    ui.post(()->updateSpeed(token,session,1,-1,-1));
+                    result=Probe.speed(precise,token,(phase,down,up,progress)->{
+                        if (!sameConnection(session)) { token.cancel();return; }
+                        ui.post(()->updateSpeed(token,session,phase,down,up));
+                    });
+                }
+            } catch (RuntimeException ignored) {
+                // Preserve connectivity and expose the test failure separately.
+            } finally {
+                Probe.speeding=false;
+                final double[] res=result;
+                ui.post(()->finishSpeed(token,session,res));
+            }
+        },"danya-speed").start();
+    }
+
+    private void updateSpeed(ViaVpn.CancelToken token,long session,int phase,double down,double up){
+        if (speedToken!=token || token.isCancelled() || !sameConnection(session) || phase<speedPhase) return;
+        speedPhase=phase;
+        speedDown=down;speedUp=up;
+        if (!foreground || isDestroyed()) return;
+        drawSpeed();
+        if (DanyaVpnService.health!=DanyaVpnService.Health.FAILED) checkLine.setText(speedCaption());
+    }
+
+    private void finishSpeed(ViaVpn.CancelToken token,long session,double[] res){
+        if (token!=speedToken) return;
+        speedToken=null;speeding=false;speedPhase=0;
+        boolean active=sameConnection(session);
+        speedDown=active && !token.isCancelled()?res[0]:-1;
+        speedUp=active && !token.isCancelled()?res[1]:-1;
+        if (!active || token.isCancelled()) metricsExpanded=false;
+        if (isDestroyed()) return;
+        if (active && !token.isCancelled() && speedDown<0 && speedUp<0) {
+            speedNote="Не удалось измерить скорость";speedNoteKind=3;
+        }
+        boolean measure=queuedLatency && active && foreground;
+        queuedLatency=false;
+        if (measure) requestLatency();
+        else {
+            if (foreground) { render();scheduleMetricsAutoHide(); }
+            runQueuedGroup(session);
+        }
+    }
     private String pingProgressText(int done, int total) {
         return "Пинг " + done + "/" + total + " · " + scopeName(pingingGroup);
     }
@@ -2739,6 +2797,11 @@ public final class MainActivity extends Activity {
      * Проверка задержки через временное ядро. Порядок строк меняется только после окончания проверки.
      */
     private void ping(List<String> links, String groupId) {
+        if (speeding || probing) {
+            if (queuedGroup==null) queuedGroup=()->ping(links,groupId);
+            Toast.makeText(this,"Проверим серверы после текущего замера",Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (pinging) {
             Toast.makeText(this, "all".equals(pingingGroup) ? "Уже идёт проверка всех серверов — дождитесь её окончания" : "Уже идёт проверка — дождитесь её окончания", Toast.LENGTH_SHORT).show();
             return;
@@ -2787,7 +2850,10 @@ public final class MainActivity extends Activity {
                         ? PingReport.completed(scopeName(groupId), okF, measuredF, links.size(),
                                 android.text.format.DateFormat.getTimeFormat(this).format(new Date(finishedAt)), prefs.sortByPing())
                         : scopeName(groupId) + ": проверка остановлена на " + doneF + " из " + links.size() + ", результаты не сохранены";
-                if (full && links.size() == 1 && measuredF == 1 && okF == 1) lastPingResult = "";
+                if (full && links.size() == 1 && measuredF == 1 && okF == 1) {
+                    lastPingResult = "";
+                    Toast.makeText(this, "Сервер · "+r.get(links.get(0))+" мс", Toast.LENGTH_SHORT).show();
+                }
                 if (!prefs.sortByPing()) sortSnapshot = null;
                 if (full && prefs.isAuto() && DanyaVpnService.state == DanyaVpnService.State.ON) {
                     List<String> nextLinks = new ArrayList<>();
@@ -3615,7 +3681,7 @@ public final class MainActivity extends Activity {
         private long lastTickMs;
         private final Paint lens = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float time, intensity = 0.22f, scale = 0.94f, speedMult = 0.28f, spinAngle, boost, flash, radarCooldown = 1.6f;
-        private boolean speedingMode;
+
         private DanyaVpnService.State prevState;
         private boolean visible = true;
 
@@ -3664,11 +3730,11 @@ public final class MainActivity extends Activity {
             DanyaVpnService.State st = DanyaVpnService.state;
             intensity = st == DanyaVpnService.State.ON ? 1f : st == DanyaVpnService.State.CONNECTING ? 0.82f : 0.22f;
             scale = st == DanyaVpnService.State.CONNECTING ? 0.82f : st == DanyaVpnService.State.ON ? 1f : 0.94f;
-            speedMult = st == DanyaVpnService.State.CONNECTING ? 3.8f : st == DanyaVpnService.State.ON ? (speedingMode ? 2.1f : 1f) : 0.28f;
+            speedMult = st == DanyaVpnService.State.CONNECTING ? 3.8f : st == DanyaVpnService.State.ON ? 1f : 0.28f;
             prevState = st;
         }
 
-        void setSpeeding(boolean s) { speedingMode = s; }
+
 
         void setVisible(boolean v) {
             visible = v;
@@ -3727,7 +3793,7 @@ public final class MainActivity extends Activity {
             boolean on = st == DanyaVpnService.State.ON, wait = st == DanyaVpnService.State.CONNECTING;
             float targetIntensity = on ? 1.0f : wait ? 0.82f : 0.22f;
             float targetScale = wait ? 0.82f : on ? 1.0f : 0.94f;
-            float baseSpeed = wait ? 3.35f : on ? (speedingMode ? 2.1f : 1.0f) : 0.28f;
+            float baseSpeed = wait ? 3.35f : on ? 1.0f : 0.28f;
             float lerp = (float) (1.0 - Math.exp(-dt * 4.5));
 
             intensity += (targetIntensity - intensity) * lerp;
@@ -3738,14 +3804,7 @@ public final class MainActivity extends Activity {
             time += dt * speedMult;
             spinAngle = (spinAngle + dt * 300f) % 360f;
 
-            if (on && speedingMode) {
-                radarCooldown -= dt;
-                if (radarCooldown <= 0f) {
-                    float maxR = Math.min(getWidth() > 0 ? getWidth() : dp(228), getHeight() > 0 ? getHeight() : dp(154)) * 0.50f;
-                    spawnPulse(0f, maxR, 0.28f);
-                    radarCooldown = speedingMode ? 1.5f : 2.5f;
-                }
-            }
+
             for (int i = 0; i < MAX_PULSES; i++) {
                 if (!pulseActive[i]) continue;
                 pulseT[i] += dt * 1.15f;
@@ -3853,7 +3912,7 @@ public final class MainActivity extends Activity {
 
             // 4. Четыре 3D-орбиты (задняя полудуга мягче, передняя ярче + кометы с хвостами)
             float baseScale = scale * (1f + (on ? (breathe - 0.96f) * 0.35f : 0f));
-            float tailMult = wait ? 1.45f : speedingMode ? 1.30f : 1.0f;
+            float tailMult = wait ? 1.45f : 1.0f;
             for (int idx = 0; idx < orbitDefs.length; idx++) {
                 float[] o = orbitDefs[idx];
                 float rx = (o[0] == 0f ? w * o[1] : minDim * o[1]) * baseScale;
@@ -4056,75 +4115,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** Мягкий диагональный шиммер поверх плитки скорости во время замера (без спарклайна). */
-    private final class ShimmerView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Matrix matrix = new Matrix();
-        private android.graphics.LinearGradient grad;
-        private int lastW, lastH;
-        private ValueAnimator anim;
-        private boolean running;
-        private float t;
-
-        ShimmerView(Context c) {
-            super(c);
-        }
-
-        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int w = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(widthMeasureSpec) : 0;
-            int h = MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(heightMeasureSpec) : 0;
-            setMeasuredDimension(w, h);
-        }
-
-        void setRunning(boolean run) {
-            boolean should = run && animatorsEnabled();
-            if (running == should && (should ? (anim != null && anim.isRunning()) : getVisibility() == View.GONE)) return;
-            running = should;
-            if (should) {
-                setVisibility(View.VISIBLE);
-                if (anim == null) {
-                    anim = ValueAnimator.ofFloat(0f, 1f);
-                    anim.setDuration(1150);
-                    anim.setRepeatCount(ValueAnimator.INFINITE);
-                    anim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
-                    anim.addUpdateListener(a -> {
-                        t = (float) a.getAnimatedValue();
-                        invalidate();
-                    });
-                }
-                if (!anim.isStarted()) anim.start();
-                else if (anim.isPaused()) anim.resume();
-            } else {
-                if (anim != null && anim.isRunning()) anim.pause();
-                setVisibility(View.GONE);
-            }
-        }
-
-        @Override protected void onDetachedFromWindow() {
-            super.onDetachedFromWindow();
-            if (anim != null) anim.cancel();
-            running = false;
-        }
-
-        @Override protected void onDraw(Canvas c) {
-            int w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float band = Math.max(dp(90), w * 0.65f);
-            if (grad == null || lastW != w || lastH != h) {
-                lastW = w; lastH = h;
-                int mid = dark ? 0x263DE4AF : 0x2E0F9A6A;
-                int hi = dark ? 0x22FFFFFF : 0x80FFFFFF;
-                grad = new android.graphics.LinearGradient(0f, 0f, band, h * 0.28f,
-                        new int[]{0x00FFFFFF, mid, hi, 0x00FFFFFF},
-                        new float[]{0f, 0.44f, 0.56f, 1f}, Shader.TileMode.CLAMP);
-            }
-            float x = -band + (w + band * 1.4f) * t;
-            matrix.setTranslate(x, 0f);
-            grad.setLocalMatrix(matrix);
-            paint.setShader(grad);
-            c.drawRect(0f, 0f, w, h, paint);
-        }
-    }
 
     private static int blend(int a, int b, float t) {
         return Color.rgb((int) (Color.red(a) * (1 - t) + Color.red(b) * t),
