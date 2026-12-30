@@ -45,21 +45,13 @@ final class Probe {
      */
     private static final java.util.concurrent.locks.ReentrantLock probeLock = new java.util.concurrent.locks.ReentrantLock();
 
-    static boolean reachable(Context ctx,String link) {
-        if (speeding || !probeLock.tryLock()) return false;
-        try {
-            Long ms=measure(ctx,java.util.Collections.singletonList(link),true).get(link);
-            return ms!=null && ms>0;
-        } finally { probeLock.unlock(); }
-    }
-
     static Map<String, Long> pingAll(Context ctx, List<String> links) {
         probeLock.lock();
-        try { return measure(ctx,links,false); }
+        try { return measure(ctx,links); }
         finally { probeLock.unlock(); }
     }
 
-    private static Map<String, Long> measure(Context ctx,List<String> links,boolean quiet) {
+    private static Map<String, Long> measure(Context ctx,List<String> links) {
         Context c = ctx.getApplicationContext();
         Map<String, Long> measured = new HashMap<>();
         String[] cfg = new String[links.size()];
@@ -70,10 +62,10 @@ final class Probe {
         t.start();
         long[][] got = {null};
         CountDownLatch done = new CountDownLatch(1);
-        if(!quiet) current = done;
+        current = done;
         Messenger replyTo = new Messenger(new Handler(t.getLooper()) {
             @Override public void handleMessage(Message m) {
-                if (m.what == PingHost.MSG_PROGRESS) { Progress p = quiet ? null : onProgress; if (p != null) p.on(m.arg1, m.arg2); return; }
+                if (m.what == PingHost.MSG_PROGRESS) { Progress p = onProgress; if (p != null) p.on(m.arg1, m.arg2); return; }
                 got[0] = m.getData().getLongArray("ms"); done.countDown();
             }
         });
@@ -93,19 +85,15 @@ final class Probe {
             m.setData(b);
             m.replyTo = replyTo;
             remote[0].send(m);
-            done.await(quiet ? 18 : 160, TimeUnit.SECONDS);
+            done.await(160, TimeUnit.SECONDS);
         } catch (Exception ignored) {
         } finally {
             try { c.unbindService(conn); } catch (Exception ignored) { }
             t.quitSafely();
-            if(!quiet) current = null;
+            current = null;
         }
         // 0 — сервер не успели проверить: прежний замер убираем (он устарел), но «не отвечает» не пишем
         if (got[0] != null) {
-            if (quiet) {
-                if(got[0].length>0) measured.put(links.get(0),got[0][0]);
-                return measured;
-            }
             Prefs prefs = new Prefs(c);
             Map<String, Long> saved = prefs.pings();
             for (int i = 0; i < links.size() && i < got[0].length; i++) {

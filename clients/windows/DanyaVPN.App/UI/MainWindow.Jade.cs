@@ -69,21 +69,22 @@ public partial class MainWindow
     {
         if(sender is Button b && int.TryParse(b.Tag?.ToString(),out var i)) SelectSection(i);
     }
-    void SelectSection(int index)
+    void SelectSection(int index, bool recolorOnly=false)
     {
         StackPanel[] pages=[ProtectionPage,SystemPage,AppearancePage,UpdatesPage];
         Button[] nav=[ProtectionNav,SystemNav,AppearanceNav,UpdatesNav];
         string[] labels=["Защита","Система","Внешний вид","Обновления"];
-        string[] symbols=["shield","gear","winExpand","refresh"];
+        string[] symbols=["shield","gear","appearance","refresh"];
         for(int i=0;i<pages.Length;i++){
-            nav[i].Content=IconLabel(symbols[i],labels[i],17,i==index?"AccTextBrush":"MutedBrush");
+            nav[i].Content=IconLabel(symbols[i],labels[i],17,i==index?"AccTextBrush":"TextBrush");
             pages[i].IsVisible=i==index;
             nav[i].HorizontalAlignment=HorizontalAlignment.Stretch;
             nav[i].HorizontalContentAlignment=HorizontalAlignment.Left;
             nav[i].MinHeight=44;
-            nav[i].Foreground=Res(i==index?"AccTextBrush":"MutedBrush");
+            nav[i].Foreground=Res(i==index?"AccTextBrush":"TextBrush");
             nav[i].Background=i==index?Res("HoverBrush"):Brushes.Transparent;
         }
+        if(recolorOnly)return;
         SectionScroll.Offset=default;
         if (DlgSettings.IsVisible) Reveal(pages[index]);
     }

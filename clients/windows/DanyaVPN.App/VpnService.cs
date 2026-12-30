@@ -39,15 +39,7 @@ public sealed class VpnService : IDisposable
     readonly Avalonia.Threading.DispatcherTimer _watchdog = new() { Interval = TimeSpan.FromSeconds(60) };
     readonly NetworkRecovery _networkRecovery = new();
     readonly FailoverPolicy _plan = new();
-    string _primary="", _standby="";
-    public bool OnBackup => State==VpnState.On && _plan.backup && ConnectedLink==_standby;
     public bool MeasuringSpeed { get; set; }
-    public void BackupChanged()
-    {
-        bool returnHome=_plan.backup;
-        _plan.reset();
-        if(returnHome) Reconnect();
-    }
     string _networkKey = "";
     string _lastEndpointHost = "";
     string _lastEndpointIp = "";
@@ -182,13 +174,8 @@ public sealed class VpnService : IDisposable
         try
         {
             var single = _s.Current();
-            if (_plan.backup)
-            {
-                if (_s.Selected==_primary && _s.BackupProfile() is {} alt && alt.Link==_standby) single=alt;
-                else _plan.reset();
-            }
             var candidates = _s.IsAuto ? _s.TopAutoCandidates(3) : (single!=null ? [single] : new List<Server>());
-            if (candidates.Count == 0) { Set(VpnState.Error, "Нет сервера — нажмите ＋ и добавьте ссылку или подписку."); return; }
+            if (candidates.Count == 0) { Set(VpnState.Error, _s.AllServers().Any() ? "Выберите сервер вручную" : "Нет сервера — нажмите ＋ и добавьте ссылку или подписку."); return; }
             if (TestSocksPort == 0)
             {
                 var foreign = ForeignVpn();
@@ -295,7 +282,7 @@ public sealed class VpnService : IDisposable
                 ServerName = cur.Name;
                 ConnectedLink = cur.Link;
                 logTitle = cur.Name;
-                Set(VpnState.Connecting, _plan.backup ? "Подключаю резерв…" : "Подключаюсь…");
+                Set(VpnState.Connecting, "Подключаюсь…");
                 string? endpointIp = null;
                 if (TestSocksPort == 0 && !System.Net.IPAddress.TryParse(link.Host, out _))
                 {
@@ -370,14 +357,6 @@ public sealed class VpnService : IDisposable
         catch (Exception ex)
         {
             if (_disposed || generation != _connectionGeneration) return;
-            if (_plan.backup && !_stopping)
-            {
-                _plan.reset();
-                StopCore(keepKillSwitch:true);
-                _stopping=false;
-                ScheduleRetry("Не удалось запустить резерв. Возвращаю основной профиль.");
-                return;
-            }
             if (TestSocksPort == 0 && !_stopping && ex is not FormatException and not ArgumentException)
             {
                 StopCore(keepKillSwitch: true);
@@ -526,7 +505,7 @@ public sealed class VpnService : IDisposable
                 CheckedAt=DateTime.Now;
                 HealthDetail="";
                 Changed?.Invoke();
-                if(!_plan.backup || now<_plan.nextSample)return;
+                return;
             }
             else
             {
@@ -549,39 +528,9 @@ public sealed class VpnService : IDisposable
                 Changed?.Invoke();
             }
             if (token.IsCancellationRequested || State!=VpnState.On || process!=_xray) return;
-            var backup=_s.BackupProfile();
-            if(!ok && (!_plan.retried || backup==null))
-            {
-                _plan.restarted(now);
-                await RecoverTunnel("Связь через VPN пропала. Переподключаю…");
-                return;
-            }
-            if(backup==null)return;
-            bool returning=_plan.backup;
-            string primary=_s.Selected;
-            if(ConnectedLink!=(returning?backup.Link:primary))return;
-            bool passed=false;
-            try { passed=await Task.Run(()=>Probe.Reachable(returning?primary:backup.Link,token),token); }
-            catch(Exception) { if(token.IsCancellationRequested)return; passed=false; }
-            if(token.IsCancellationRequested || process!=_xray || _checkingLink || MeasuringSpeed ||
-                State!=VpnState.On || _plan.backup!=returning || _s.Selected!=primary ||
-                _s.BackupProfile()?.Link!=backup.Link)return;
-            now=Environment.TickCount64;
-            if(returning)
-            {
-                if(!_plan.sample(passed,now))return;
-            }
-            else if(!passed)
-            {
-                _plan.restarted(now);
-                await RecoverTunnel("Резерв недоступен. Повтор основного подключения…");
-                return;
-            }
-            else if(Health!=TunnelHealth.Failed || !_plan.retried)return;
-            _primary=primary;
-            _standby=backup.Link;
-            _plan.switched(!returning,now);
-            await RecoverTunnel(returning?"Основной сервер снова доступен…":"Подключаю резерв…");
+            if (BuildConfig.IsPersonal && _s.Current()?.Link != ConnectedLink) return;
+            _plan.restarted(now);
+            await RecoverTunnel("Связь через VPN пропала. Переподключаю…");
         }
         catch (OperationCanceledException) { }
         finally { if (!token.IsCancellationRequested) _silentWatchChecking = false; }

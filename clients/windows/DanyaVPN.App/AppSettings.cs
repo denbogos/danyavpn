@@ -42,15 +42,7 @@ public sealed class AppSettings
     /// <summary>Выбранный сервер: ссылка (свой или из подписки) либо AutoSelectKey.</summary>
     public const string AutoSelectKey = "auto";
     public string Selected { get; set; } = "";
-    public string BackupKey { get; set; } = "";
-    public static string ProfileKey(string link) => Convert.ToHexString(
-        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(link)));
-    public Server? BackupProfile()
-    {
-        if (IsAuto || string.IsNullOrEmpty(BackupKey) || !Servers.Any(x=>x.Link==Selected)) return null;
-        return Servers.FirstOrDefault(x=>x.Link!=Selected && ProfileKey(x.Link)==BackupKey);
-    }
-    public bool IsAuto => string.Equals(Selected, AutoSelectKey, StringComparison.OrdinalIgnoreCase);
+    public bool IsAuto => !BuildConfig.IsPersonal && string.Equals(Selected, AutoSelectKey, StringComparison.OrdinalIgnoreCase);
     public List<string> GroupOrder { get; set; } = [];
     public bool OwnCollapsed { get; set; }
     public List<string> Expanded { get; set; } = [];
@@ -298,7 +290,7 @@ public sealed class AppSettings
         if (IsAuto)
             return TopAutoCandidates(1).FirstOrDefault() ?? AllServers().FirstOrDefault();
         var all = AllServers().ToList();
-        return all.FirstOrDefault(x => x.Link == Selected) ?? all.FirstOrDefault();
+        return all.FirstOrDefault(x => x.Link == Selected) ?? (BuildConfig.IsPersonal ? null : all.FirstOrDefault());
     }
 
     public List<Server> TopAutoCandidates(int max = 3)

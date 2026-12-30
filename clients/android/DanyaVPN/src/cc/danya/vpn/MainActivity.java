@@ -1273,7 +1273,7 @@ public final class MainActivity extends Activity {
         }
         String newStatus;
         switch (st) {
-            case ON: newStatus = DanyaVpnService.health == DanyaVpnService.Health.OK ? (DanyaVpnService.onBackup ? "Резерв подключён" : "VPN подключён") : DanyaVpnService.healthTitle(); break;
+            case ON: newStatus = DanyaVpnService.health == DanyaVpnService.Health.OK ? "VPN подключён" : DanyaVpnService.healthTitle(); break;
             case CONNECTING: newStatus = "Подключаемся…"; break;
             case ERROR: newStatus = "Не подключено"; break;
             default: newStatus = "Отключено";
@@ -1608,7 +1608,7 @@ public final class MainActivity extends Activity {
         } else {
             subFlag.setVisibility(View.GONE);
             sub.setTextColor(cMuted);
-            sub.setText(prefs.link().isEmpty() ? "Нет сервера — нажмите ＋ вверху" : "Нажмите, чтобы включить VPN");
+            sub.setText(prefs.link().isEmpty() ? (prefs.allServers().isEmpty() ? "Нет сервера — нажмите ＋ вверху" : "Выберите сервер вручную") : "Нажмите, чтобы включить VPN");
         }
         long month = prefs.monthBytes() + DanyaVpnService.unsavedBytes();
         trafficLine.setText(traffic("За месяц  ",size(month)));
@@ -1789,7 +1789,7 @@ public final class MainActivity extends Activity {
         }
         Map<String, Long> pings = prefs.pings();
         Set<String> favs = prefs.favorites();
-        String cur = DanyaVpnService.onBackup && DanyaVpnService.state==DanyaVpnService.State.ON ? DanyaVpnService.serverLink : prefs.link();
+        String cur = prefs.link();
         boolean autoSel = prefs.isAuto();
         boolean subSel = prefs.subSelected();
         boolean searching = !query.isEmpty();
@@ -2285,7 +2285,7 @@ public final class MainActivity extends Activity {
                         break;
                     }
                     prefs.saveSubs(l);
-                    if (wasSel) prefs.selected(0);
+                    if (wasSel) prefs.selected(BuildConfig.IS_PERSONAL ? -1 : 0);
                     fillServers();
                     render();
                     if (wasSel) {
@@ -2393,7 +2393,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectOwn(int i) {
-        if (i < 0 || (!DanyaVpnService.onBackup && !prefs.isAuto() && i == prefs.selected() && !prefs.subSelected())) return;
+        if (i < 0 || (!prefs.isAuto() && !prefs.link().isEmpty() && i == prefs.selected() && !prefs.subSelected())) return;
         prefs.selected(i);
         afterSelect();
     }
@@ -2405,7 +2405,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectAuto() {
-        if (prefs.isAuto()) return;
+        if (BuildConfig.IS_PERSONAL || prefs.isAuto()) return;
         prefs.selectAuto();
         afterSelect();
     }
@@ -2495,7 +2495,7 @@ public final class MainActivity extends Activity {
                                 int s2 = prefs.selected();
                                 if (s2 > i || (wasSel && s2 >= l2.size())) s2 = Math.max(0, s2 - 1);
                                 String keep = prefs.subSelected() ? prefs.link() : null;
-                                prefs.selected(s2);
+                                prefs.selected(BuildConfig.IS_PERSONAL && wasSel ? -1 : s2);
                                 if (keep != null) prefs.selectLink(keep);
                                 prefs.saveServers(l2);
                                 fillServers();
@@ -2707,7 +2707,7 @@ public final class MainActivity extends Activity {
             String r = Subscriptions.add(this, url);
             ui.post(() -> {
                 Toast.makeText(this, r, Toast.LENGTH_LONG).show();
-                if (prefs.link().isEmpty()) prefs.selected(0);
+                if (!BuildConfig.IS_PERSONAL && prefs.link().isEmpty()) prefs.selected(0);
                 fillServers();
                 render();
             });
@@ -2734,7 +2734,7 @@ public final class MainActivity extends Activity {
             int idx = prefs.addServer(l, name);
             boolean added = prefs.servers().size() > before;
             String n = prefs.servers().get(idx).name;
-            boolean isCur = !prefs.subSelected() && idx == prefs.selected();
+            boolean isCur = !prefs.link().isEmpty() && !prefs.subSelected() && idx == prefs.selected();
             if (select && !isCur) {
                 prefs.selected(idx);
                 DanyaVpnService.restartIfRunning(this);
@@ -3421,10 +3421,6 @@ public final class MainActivity extends Activity {
             prefs.killSwitch(checked);
             Toast.makeText(this, checked ? "Kill Switch включён" : "Kill Switch выключен", Toast.LENGTH_SHORT).show();
         });
-        Prefs.Server reserve=prefs.backupProfile();
-        settingsAction(vpn,dialog,"Резервный сервер",reserve!=null ? reserve.name :
-            prefs.servers().size()<2 ? "Нужны два личных профиля" :
-            prefs.backupKey().isEmpty() ? "Выключен" : "Недоступен для текущего профиля",null,this::showBackupSheet);
         settingsAction(vpn, dialog, "Приложения без VPN", "Выбрать исключения", null, this::showExcludedApps);
         PowerManager power = getSystemService(PowerManager.class);
         String batteryStatus = power.isIgnoringBatteryOptimizations(getPackageName())
@@ -3499,32 +3495,6 @@ public final class MainActivity extends Activity {
             case "light": return "Светлая";
             default: return "Как в телефоне";
         }
-    }
-
-    private void showBackupSheet() {
-        Object[] panel=sheet("Резервный сервер",
-            "Если повторное подключение не поможет, VPN проверит выбранный личный сервер. Возврат после трёх успешных проверок основного. Подписки исключены.",true);
-        Dialog dialog=(Dialog)panel[0];
-        LinearLayout box=(LinearLayout)panel[1];
-        String saved=prefs.backupKey();
-        box.addView(sheetItem("x","Выключен",saved.isEmpty()?"Выбрано":null,false,true,v->{
-            dialog.dismiss();
-            if(!saved.isEmpty()){prefs.backupKey("");DanyaVpnService.backupChanged();}
-        }));
-        int count=0;
-        if(!prefs.isAuto() && !prefs.subSelected()){
-            for(Prefs.Server s:prefs.servers()){
-                if(s.link.equals(prefs.link())) continue;
-                count++;
-                String key=Prefs.profileKey(s.link);
-                box.addView(sheetItem("shield",s.name,key.equals(saved)?"Выбрано":null,false,true,v->{
-                    dialog.dismiss();
-                    if(!key.equals(saved)){prefs.backupKey(key);DanyaVpnService.backupChanged();}
-                }));
-            }
-        }
-        if(count==0)box.addView(text("Добавьте два личных профиля и выберите один из них основным.",13,cMuted,fRegular),lp(MATCH,WRAP,10));
-        dialog.show();
     }
 
     private void showThemeSheet() {

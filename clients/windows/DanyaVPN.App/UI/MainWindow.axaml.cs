@@ -500,6 +500,7 @@ public partial class MainWindow : Window
             ThemeResources.Apply(app.Resources, dark, _app.Settings.Theme=="amoled");
         if (TryGetPlatformHandle()?.Handle is { } hwnd && hwnd != IntPtr.Zero)
             Gfx.DarkTitleBar(hwnd, dark);
+        SelectSection(AppearancePage.IsVisible ? 2 : SystemPage.IsVisible ? 1 : UpdatesPage.IsVisible ? 3 : 0, true);
         Push(_app.StateForUi());
     }
 
@@ -858,7 +859,7 @@ public partial class MainWindow : Window
         var previousStatus = StatusText.Text;
         StatusText.Text = s.State switch
         {
-            "On" => s.Health.State=="Ok" ? (_app.Vpn.OnBackup?"Резерв подключён":"VPN подключён") : string.IsNullOrEmpty(s.Health.Title) ? "Проверяю связь…" : s.Health.Title,
+            "On" => s.Health.State=="Ok" ? "VPN подключён" : string.IsNullOrEmpty(s.Health.Title) ? "Проверяю связь…" : s.Health.Title,
             "Connecting" => "Подключаемся…",
             "Error" => "Не подключено",
             _ => "Отключено",
@@ -945,7 +946,6 @@ public partial class MainWindow : Window
         // Диалоги
         SetToggle(TgIpv6, TgIpv6Knob, s.BlockIpv6);
         SetToggle(TgKs, TgKsKnob, s.KillSwitch);
-        RenderBackup();
         SetToggle(TgAuto, TgAutoKnob, s.Autostart);
         SetToggle(TgUpdates, TgUpdatesKnob, s.Updates.Auto);
 
@@ -1140,20 +1140,8 @@ public partial class MainWindow : Window
         if (ModesGrid.Bounds.Width > 0) _modeThumbPlaced = true;
     }
 
-    void PreviewTheme(string key)
-    {
-        bool black=key=="amoled";
-        bool dark=black || key=="dark" || key=="auto" && Palette.SystemIsDark();
-        SampleName.Text=key switch { "dark"=>"Тёмная","light"=>"Светлая","amoled"=>"AMOLED",_=>"Как в Windows" };
-        ThemeSample.Background=black?Brushes.Black:new SolidColorBrush(Color.Parse(dark?"#0C111B":"#E9EFF6"));
-        SampleCard.Background=new SolidColorBrush(Color.Parse(dark?"#19252D":"#FFFFFF"));
-        SampleName.Foreground=SampleText.Foreground=dark?Brushes.White:Brushes.Black;
-        SampleDot.Fill=new SolidColorBrush(Color.Parse(dark?"#42E4B2":"#08775C"));
-    }
-
     void RenderThemeSeg(UiState s)
     {
-        if (!_themeBtns.Any(t=>t.Btn.IsPointerOver)) PreviewTheme(s.Theme);
         if (_themeBtns.Count == 0)
         {
             (string Key, string Label)[] themes = [("auto", "Авто"), ("dark", "Тёмная"), ("amoled","AMOLED"), ("light", "Светлая")];
@@ -1166,10 +1154,6 @@ public partial class MainWindow : Window
                 Grid.SetColumn(btn, i);
                 btn.FontSize=12;
                 btn.Padding=new Thickness(2,7);
-                btn.PointerEntered+=(_,_)=>PreviewTheme(k);
-                btn.PointerExited+=(_,_)=>PreviewTheme(_app.Settings.Theme);
-                btn.GotFocus+=(_,_)=>PreviewTheme(k);
-                btn.LostFocus+=(_,_)=>PreviewTheme(_app.Settings.Theme);
                 ThemeGrid.Children.Add(btn);
                 _themeBtns.Add((k, btn));
             }
@@ -2266,45 +2250,6 @@ public partial class MainWindow : Window
     }
 
     void OnBlockIpv6Click(object? s, RoutedEventArgs e) => _app.Command("blockIpv6");
-    bool _loadingBackup;
-    string[] _backupKeys=[];
-    string[] _backupNames=[];
-    void RenderBackup()
-    {
-        var settings=_app.Settings;
-        bool own=!settings.IsAuto && settings.Servers.Any(x=>x.Link==settings.Selected);
-        var choices=settings.Servers.Where(x=>own && x.Link!=settings.Selected).ToArray();
-        string[] names=["Выключен",..choices.Select(x=>x.Name)];
-        string[] keys=["",..choices.Select(x=>AppSettings.ProfileKey(x.Link))];
-        int selected=Array.IndexOf(keys,settings.BackupKey);
-        if(selected<0 && !string.IsNullOrEmpty(settings.BackupKey)){
-            selected=keys.Length;
-            names=[..names,"Недоступен для этого профиля"];
-            keys=[..keys,settings.BackupKey];
-        }
-        _loadingBackup=true;
-        try {
-            if(!_backupKeys.SequenceEqual(keys) || !_backupNames.SequenceEqual(names)){
-                _backupKeys=keys;_backupNames=names;
-                BackupPicker.ItemsSource=names;
-            }
-            BackupPicker.SelectedIndex=Math.Max(0,selected);
-            BackupPicker.IsEnabled=keys.Length>1;
-            BackupHint.Text=choices.Length==0
-                ?"Нужны два личных профиля. Выберите один из них основным. Подписки исключены."
-                :"Если переподключение не поможет, проверим резерв. Вернёмся после трёх успешных проверок основного сервера.";
-        } finally { _loadingBackup=false; }
-    }
-
-    void OnBackupPicked(object? sender, SelectionChangedEventArgs e)
-    {
-        if(_loadingBackup || sender is not ComboBox picker || picker.SelectedIndex<0 || picker.SelectedIndex>=_backupKeys.Length)return;
-        var key=_backupKeys[picker.SelectedIndex];
-        if(_app.Settings.BackupKey==key)return;
-        _app.Settings.BackupKey=key;
-        _app.Settings.Save();
-        _app.Vpn.BackupChanged();
-    }
 
     void OnKillSwitchClick(object? s, RoutedEventArgs e) => _app.Command("killSwitch");
     void OnAutostartClick(object? s, RoutedEventArgs e) => _app.Command("autostart");

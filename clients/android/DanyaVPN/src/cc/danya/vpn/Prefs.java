@@ -65,7 +65,10 @@ final class Prefs {
         try {
             for (Server s : list) a.put(new org.json.JSONObject().put("name", s.name).put("link", s.link));
         } catch (Exception ignored) { }
-        int sel = Math.max(0, Math.min(selected(), list.size() - 1));
+        int sel = selected();
+        if (BuildConfig.IS_PERSONAL) {
+            if (sel >= list.size()) sel = -1;
+        } else sel = Math.max(0, Math.min(sel, list.size() - 1));
         sp.edit().putString("servers", a.toString()).putInt("sel", sel).commit();
     }
 
@@ -121,10 +124,10 @@ final class Prefs {
     }
 
     boolean isAuto() {
-        return AUTO_LINK.equals(sp.getString("selLink", "")) && !allServers().isEmpty();
+        return !BuildConfig.IS_PERSONAL && AUTO_LINK.equals(sp.getString("selLink", "")) && !allServers().isEmpty();
     }
 
-    void selectAuto() { sp.edit().putString("selLink", AUTO_LINK).commit(); }
+    void selectAuto() { if(BuildConfig.IS_PERSONAL)return; sp.edit().putString("selLink", AUTO_LINK).commit(); }
 
     /** Топ-N уникальных валидных серверов: с положительным пингом по возрастанию → без замера → с ошибкой. */
     java.util.List<Server> autoTopCandidates(int max) {
@@ -172,12 +175,18 @@ final class Prefs {
     private Server current() {
         String sl = sp.getString("selLink", "");
         if (AUTO_LINK.equals(sl)) {
+            if (BuildConfig.IS_PERSONAL) return null;
             java.util.List<Server> top = autoTopCandidates(1);
             if (!top.isEmpty()) return top.get(0);
         } else if (!sl.isEmpty()) {
             for (Sub s : subs()) for (Server v : s.servers) if (v.link.equals(sl)) return v;
+            if (BuildConfig.IS_PERSONAL) return null;
         }
         java.util.List<Server> l = servers();
+        if (BuildConfig.IS_PERSONAL) {
+            int index=selected();
+            return index>=0 && index<l.size() ? l.get(index) : null;
+        }
         if (!l.isEmpty()) return l.get(Math.max(0, Math.min(selected(), l.size() - 1)));
         for (Sub s : subs()) if (!s.servers.isEmpty()) return s.servers.get(0);
         return null;
@@ -378,27 +387,6 @@ final class Prefs {
     void mode(String v) { sp.edit().putString("mode", v).apply(); }
 
     /** Kill Switch: удерживать TUN при сбое ядра, чтобы трафик не ушёл напрямую (по умолчанию включён). */
-    String backupKey() { return sp.getString("backupKey", ""); }
-    static String profileKey(String link) {
-        try {
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(link.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            return android.util.Base64.encodeToString(digest,android.util.Base64.NO_WRAP);
-        } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
-    }
-    void backupKey(String key) { sp.edit().putString("backupKey",key).commit(); }
-    Server backupProfile() {
-        String key=backupKey();
-        if (key.isEmpty() || isAuto() || subSelected()) return null;
-        String primary=link();
-        Server candidate=null;
-        boolean personal=false;
-        for (Server s:servers()) {
-            if(s.link.equals(primary)) personal=true;
-            else if(key.equals(profileKey(s.link))) candidate=s;
-        }
-        return personal ? candidate : null;
-    }
-
     boolean killSwitch() { return sp.getBoolean("killSwitch", true); }
     void killSwitch(boolean v) { sp.edit().putBoolean("killSwitch", v).apply(); }
 

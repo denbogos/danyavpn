@@ -9,35 +9,26 @@ $cases=@'
         check(!p.failed(2000));
         check(p.failed(17000));
         p.restarted(17000);
-        check(p.retried && !p.backup);
+        check(p.failures==0);
         check(!p.failed(18000));
         check(!p.failed(33000));
         check(p.failed(77000));
-        p.switched(true,77000);
-        check(!p.retried && p.backup);
-        check(!p.sample(true,79000));
-        check(!p.sample(true,137000));
-        check(!p.sample(true,137001));
-        check(!p.sample(false,197000));
-        check(p.confirmations==0);
-        check(!p.sample(true,257000));
-        check(!p.sample(true,317000));
         p.networkChanged();
-        check(!p.sample(true,377000));
-        check(!p.sample(true,437000));
-        check(p.sample(true,497000));
-        p.switched(false,497000);
-        check(!p.backup && !p.retried);
-        check(!p.failed(498000));
-        check(!p.failed(499000));
-        check(!p.sample(true,600000));
+        check(!p.failed(80000));
+        p.healthy();
+        check(!p.failed(85000));
+        check(p.failed(100000));
+        p.restarted(100000);
+        p.networkChanged();
+        check(!p.failed(101000));
+        check(!p.failed(102000));
         p.reset();
-        check(!p.backup && !p.retried && p.failures==0 && p.confirmations==0);
-        p.switched(true,100);
-        for(int i=1;i<=3;i++){
-            long now=i*90000+100;
-            p.failed(now);
-            check(p.sample(true,now)==(i==3));
+        check(p.failures==0 && p.nextChange==0);
+        for(int i=1;i<=12;i++){
+            long now=i*90000;
+            check(!p.failed(now));
+            check(p.failed(now+15000));
+            p.restarted(now+15000);
         }
 '@
 Push-Location $work

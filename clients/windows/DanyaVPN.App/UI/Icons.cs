@@ -36,6 +36,7 @@ public static class Icons
         ["file"] = (24, "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M12 18v-6 M9 15l3-3 3 3"),
         ["shield"] = (24, "M12 3l7 4v5c0 4.6-3 7.8-7 9-4-1.2-7-4.4-7-9V7l7-4z M9 12l2 2 4-4"),
         ["winMin"] = (20, "M3 10h14"),
+        ["appearance"] = (24, "M12 2 A10 10 0 1 0 12 22 H13 C16 22 17 19 15 17 C13 15 14 13 17 13 H19 C24 13 22 2 12 2 Z M7 11 h1 M10 7 h1 M15 7 h1 M18 10 h1"),
         ["winExpand"] = (20, "M4 4h12v12H4Z"),
         ["winRestore"] = (20, "M3 7h10v10H3Z M7 7V3h10v10h-4"),
         ["winClose"] = (20, "M3 3l14 14 M17 3 3 17"),
