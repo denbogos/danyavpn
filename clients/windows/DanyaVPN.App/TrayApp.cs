@@ -328,10 +328,12 @@ public sealed class TrayApp : IDisposable
             }
             var plan = await WindowsUpdate.Check();
             if (_quitting) return;
-            if (plan.Changes.Count == 0)
+            if (plan is null || plan.Changes.Count == 0)
             {
                 _pending = null;
-                _updateText = "Установлены последние версии";
+                _updateText = plan is null
+                    ? "Установленная версия новее версии канала"
+                    : "Установлены последние версии";
                 if (notifyResult) { if (_window.IsVisible) _window.Toast(_updateText); else Balloon(_updateText); }
             }
             else if (!install || _pending == null || !_pending.Manifest.SequenceEqual(plan.Manifest))
@@ -1037,6 +1039,7 @@ public sealed class TrayApp : IDisposable
             });
         m.Items.Add(routes);
 
+        m.Items.Add(new TrayMenuItem("Мини-панель", null, (_, _) => Dispatcher.UIThread.Post(_window.ShowMini)));
         m.Items.Add(new TrayMenuItem("Открыть окно", null, (_, _) => Dispatcher.UIThread.Post(ShowWindow)));
 
         if (HasUpdate)

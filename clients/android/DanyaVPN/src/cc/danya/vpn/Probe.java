@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Замеры: задержка всех серверов (до подключения) и скорость через включённый VPN. Только по кнопке. */
 final class Probe {
@@ -101,119 +102,277 @@ final class Probe {
         return measured;
     }
 
-    /** Скорость через VPN: [вниз, вверх] в Мбит/с; -1 — не получилось. ≤ 4,5 с и ≤ 50 МБ вниз / ≤ 4 с и ≤ 16 МБ вверх. */
+    /** Прогресс теста скорости (вызывается из фонового потока). phase: 1 = приём, 2 = отдача. */
+    interface SpeedListener {
+        void onUpdate(int phase, double downMbps, double upMbps, float progress);
+    }
+
+    /** Скорость через VPN: [вниз, вверх] в Мбит/с; -1 — не получилось. */
     static double[] speed() {
+        return speed(false, null, null);
+    }
+
+    /**
+     * Скорость через VPN с выбором режима, отменой и реальным промежуточным прогрессом.
+     * Быстрый: до 25 МБ вниз / 10 МБ вверх (~3–5 с). Точный: до 120 МБ вниз / 60 МБ вверх (~10–14 с).
+     */
+    static double[] speed(boolean accurate, ViaVpn.CancelToken cancel, SpeedListener listener) {
         double down = -1, up = -1;
-        try { down = transfer(true); } catch (Exception e) { android.util.Log.w("DanyaVPN", "скорость вниз: " + e); }
-        try { up = transfer(false); } catch (Exception e) { android.util.Log.w("DanyaVPN", "скорость вверх: " + e); }
+        if (cancel != null && cancel.isCancelled()) return new double[]{-1, -1};
+        try {
+            down = transfer(true, accurate, cancel, listener, -1);
+        } catch (Exception e) {
+            if (cancel == null || !cancel.isCancelled())
+                android.util.Log.w("DanyaVPN", "скорость вниз: " + e);
+        }
+        if (cancel != null && cancel.isCancelled()) return new double[]{down, -1};
+        if (listener != null) listener.onUpdate(2, down, -1, 0.60f);
+        try {
+            up = transfer(false, accurate, cancel, listener, down);
+        } catch (Exception e) {
+            if (cancel == null || !cancel.isCancelled())
+                android.util.Log.w("DanyaVPN", "скорость вверх: " + e);
+        }
         return new double[]{down, up};
     }
 
-    private static double transfer(boolean download) throws Exception {
-        final byte[] buf = new byte[1 << 16];
+    private static void syncLoopback(boolean download, long totalReal, long rxStart, long txStart, long[] applied) {
+        if (totalReal <= 0) return;
+        long uidRxDelta = Math.max(0, DanyaVpnService.rawUidRxDelta() - rxStart);
+        long uidTxDelta = Math.max(0, DanyaVpnService.rawUidTxDelta() - txStart);
+        long wantRx = 0, wantTx = 0;
         if (download) {
-            final long limitMs = 4500, maxBytes = 50_000_000, warmNs = 600_000_000L, minBytes = 512 * 1024;
-            final String[] urls = {
-                    "https://cachefly.cachefly.net/100mb.test",
-                    "https://fsn1-speed.hetzner.com/100MB.bin",
-                    "https://speed.cloudflare.com/__down?bytes=50000000"
-            };
-            Exception lastErr = null;
-            for (String url : urls) {
-                try (ViaVpn.Resp r = ViaVpn.request("GET", url, null, -1, null, 12000)) {
-                    if (r.code < 200 || r.code >= 300) { lastErr = new IllegalStateException("ответ " + r.code + " (" + url + ")"); continue; }
-                    String ct = r.headers.get("content-type");
-                    if (ct != null && ct.toLowerCase(java.util.Locale.ROOT).startsWith("text/")) {
-                        lastErr = new IllegalStateException("небинарный ответ " + ct + " (" + url + ")");
-                        continue;
-                    }
-                    long bytes = 0, warmBytes = 0, t0 = System.nanoTime(), warmT0 = 0;
-                    int n;
-                    while ((n = r.body.read(buf)) > 0) {
-                        long now = System.nanoTime();
-                        bytes += n;
-                        if (warmT0 == 0 && (now - t0) >= warmNs) warmT0 = now;
-                        else if (warmT0 > 0) warmBytes += n;
-                        if (bytes >= maxBytes || (now - t0) / 1_000_000 >= limitMs) break;
-                    }
-                    long end = System.nanoTime();
-                    if (bytes < minBytes) {
-                        lastErr = new IllegalStateException("слишком мало данных: " + bytes + " Б (" + url + ")");
-                        continue;
-                    }
-                    if (warmT0 > 0 && warmBytes >= 262_144 && (end - warmT0) >= 500_000_000L) {
-                        return warmBytes * 8.0 / ((end - warmT0) / 1e9) / 1e6;
-                    }
-                    double sec = (end - t0) / 1e9;
-                    return sec <= 0 ? -1 : bytes * 8.0 / sec / 1e6;
-                } catch (Exception e) { lastErr = e; }
+            if (uidTxDelta >= (long) (totalReal * 0.7)) {
+                wantRx = Math.min(totalReal, Math.max(0, uidRxDelta - totalReal));
+                wantTx = Math.min(totalReal, Math.max(0, uidTxDelta));
             }
-            throw lastErr != null ? lastErr : new IllegalStateException("нет ответа");
+        } else {
+            if (uidRxDelta >= (long) (totalReal * 0.7)) {
+                wantTx = Math.min(totalReal, Math.max(0, uidTxDelta - totalReal));
+                wantRx = Math.min(totalReal, Math.max(0, uidRxDelta));
+            }
         }
-        // Вверх: 2 параллельных chunked-потока (до 20 МБ и 3,2 с на поток), учитываются только ответы HTTP 2xx
-        final int streams = 2;
-        final long perStreamMax = 20_000_000L;
-        final long upLimitMs = 3200L;
-        final byte[] head = (Integer.toHexString(buf.length) + "\r\n").getBytes(StandardCharsets.US_ASCII);
-        final byte[] fullChunk = new byte[head.length + buf.length + 2];
-        System.arraycopy(head, 0, fullChunk, 0, head.length);
-        fullChunk[fullChunk.length - 2] = '\r';
-        fullChunk[fullChunk.length - 1] = '\n';
-        final long[] okBytes = new long[streams];
-        final long[] okStart = new long[streams];
-        final long[] okEnd = new long[streams];
-        final Thread[] workers = new Thread[streams];
-        for (int i = 0; i < streams; i++) {
-            final int idx = i;
-            workers[i] = new Thread(() -> {
-                final long[] sent = {0};
-                final long[] st0 = {0};
-                try (ViaVpn.Resp r = ViaVpn.request("POST", "https://speed.cloudflare.com/__up", null, -1, o -> {
-                    st0[0] = System.nanoTime();
-                    while (sent[0] < perStreamMax && (System.nanoTime() - st0[0]) / 1_000_000 < upLimitMs) {
-                        int n = (int) Math.min(buf.length, perStreamMax - sent[0]);
-                        if (n == buf.length) {
-                            o.write(fullChunk);
-                        } else {
-                            byte[] h = (Integer.toHexString(n) + "\r\n").getBytes(StandardCharsets.US_ASCII);
-                            byte[] tail = new byte[h.length + n + 2];
-                            System.arraycopy(h, 0, tail, 0, h.length);
-                            tail[tail.length - 2] = '\r';
-                            tail[tail.length - 1] = '\n';
-                            o.write(tail);
+        long rxInc = Math.max(0, wantRx - applied[0]);
+        long txInc = Math.max(0, wantTx - applied[1]);
+        if (rxInc > 0 || txInc > 0) {
+            DanyaVpnService.addLoopbackExcess(rxInc, txInc);
+            applied[0] += rxInc;
+            applied[1] += txInc;
+        }
+    }
+
+    private static double transfer(boolean download, boolean accurate, ViaVpn.CancelToken cancel,
+                                   SpeedListener listener, double knownDown) throws Exception {
+        final byte[] buf = new byte[1 << 16];
+        final long rxStart = DanyaVpnService.rawUidRxDelta();
+        final long txStart = DanyaVpnService.rawUidTxDelta();
+        final AtomicLong realBytesAcc = new AtomicLong();
+        final long[] appliedExcess = {0, 0};
+        final Object adjLock = new Object();
+        try {
+            if (download) {
+                final long limitMs = accurate ? 6500L : 3000L;
+                final long maxBytes = accurate ? 120_000_000L : 25_000_000L;
+                final long warmNs = accurate ? 700_000_000L : 450_000_000L;
+                final long minBytes = accurate ? 512 * 1024L : 256 * 1024L;
+                final String[] urls = accurate ? new String[]{
+                        "https://cachefly.cachefly.net/100mb.test",
+                        "https://fsn1-speed.hetzner.com/100MB.bin",
+                        "https://speed.cloudflare.com/__down?bytes=100000000"
+                } : new String[]{
+                        "https://cachefly.cachefly.net/100mb.test",
+                        "https://fsn1-speed.hetzner.com/100MB.bin",
+                        "https://speed.cloudflare.com/__down?bytes=25000000"
+                };
+                Exception lastErr = null;
+                for (String url : urls) {
+                    if (cancel != null && cancel.isCancelled()) return -1;
+                    try (ViaVpn.Resp r = ViaVpn.request("GET", url, null, -1, null, 12000, cancel)) {
+                        if (r.code < 200 || r.code >= 300) { lastErr = new IllegalStateException("ответ " + r.code + " (" + url + ")"); continue; }
+                        String ct = r.headers.get("content-type");
+                        if (ct != null && ct.toLowerCase(java.util.Locale.ROOT).startsWith("text/")) {
+                            lastErr = new IllegalStateException("небинарный ответ " + ct + " (" + url + ")");
+                            continue;
                         }
-                        sent[0] += n;
+                        long bytes = 0, warmBytes = 0, t0 = System.nanoTime(), warmT0 = 0, lastReportNs = t0;
+                        int n;
+                        while ((n = r.body.read(buf)) > 0) {
+                            if (cancel != null && cancel.isCancelled()) return -1;
+                            long now = System.nanoTime();
+                            bytes += n;
+                            realBytesAcc.addAndGet(n);
+                            if (warmT0 == 0 && (now - t0) >= warmNs) warmT0 = now;
+                            else if (warmT0 > 0) warmBytes += n;
+                            long elapsedMs = (now - t0) / 1_000_000L;
+                            if (listener != null && (now - lastReportNs) >= 180_000_000L) {
+                                double cur = -1;
+                                if (warmT0 > 0 && warmBytes >= 131_072L && (now - warmT0) >= 250_000_000L) {
+                                    cur = warmBytes * 8.0 / ((now - warmT0) / 1e9) / 1e6;
+                                } else if (bytes >= 65_536L && elapsedMs >= 350L) {
+                                    cur = bytes * 8.0 / ((now - t0) / 1e9) / 1e6;
+                                }
+                                float p = Math.min(1f, Math.max((float) bytes / (float) maxBytes, elapsedMs / (float) limitMs));
+                                synchronized (adjLock) {
+                                    syncLoopback(true, realBytesAcc.get(), rxStart, txStart, appliedExcess);
+                                }
+                                listener.onUpdate(1, cur, -1, 0.14f + p * 0.46f);
+                                lastReportNs = now;
+                            }
+                            if (bytes >= maxBytes || elapsedMs >= limitMs) break;
+                        }
+                        long end = System.nanoTime();
+                        if (cancel != null && cancel.isCancelled()) return -1;
+                        if (bytes < minBytes) {
+                            lastErr = new IllegalStateException("слишком мало данных: " + bytes + " Б (" + url + ")");
+                            continue;
+                        }
+                        double result;
+                        if (warmT0 > 0 && warmBytes >= 262_144 && (end - warmT0) >= 400_000_000L) {
+                            result = warmBytes * 8.0 / ((end - warmT0) / 1e9) / 1e6;
+                        } else {
+                            double sec = (end - t0) / 1e9;
+                            result = sec <= 0 ? -1 : bytes * 8.0 / sec / 1e6;
+                        }
+                        if (listener != null && result > 0) listener.onUpdate(1, result, -1, 0.60f);
+                        return result;
+                    } catch (Exception e) {
+                        if (cancel != null && cancel.isCancelled()) return -1;
+                        lastErr = e;
                     }
-                    o.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-                    o.flush();
-                }, 18000)) {
-                    if (r.code >= 200 && r.code < 300 && st0[0] > 0 && sent[0] > 0) {
-                        okBytes[idx] = sent[0];
-                        okStart[idx] = st0[0];
-                        okEnd[idx] = System.nanoTime();
-                    } else {
-                        android.util.Log.w("DanyaVPN", "скорость вверх поток " + idx + ": HTTP " + r.code);
-                    }
-                } catch (Exception e) {
-                    android.util.Log.w("DanyaVPN", "скорость вверх поток " + idx + ": " + e);
                 }
-            }, "danya-up-" + i);
-            workers[i].start();
-        }
-        for (Thread w : workers) {
-            try { w.join(20_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
-        long totalBytes = 0;
-        long minStart = Long.MAX_VALUE;
-        long maxEnd = 0;
-        for (int i = 0; i < streams; i++) {
-            if (okBytes[i] > 0 && okStart[i] > 0 && okEnd[i] > okStart[i]) {
-                totalBytes += okBytes[i];
-                if (okStart[i] < minStart) minStart = okStart[i];
-                if (okEnd[i] > maxEnd) maxEnd = okEnd[i];
+                throw lastErr != null ? lastErr : new IllegalStateException("нет ответа");
+            }
+            // Вверх: быстрый (1 поток ≤ 10 МБ / 2.5 с), точный (2 потока ≤ 30 МБ / 4.5 с на поток).
+            // Адаптивные POST-запросы (256 КБ – 4 МБ) с Content-Length по keep-alive: байты и live-скорость
+            // засчитываются только после HTTP 200 от Cloudflare — без раздутия от локальных буферов и зависания на 93%.
+            final int streams = accurate ? 2 : 1;
+            final long perStreamMax = accurate ? 30_000_000L : 10_000_000L;
+            final long totalMax = perStreamMax * streams;
+            final long upLimitMs = accurate ? 4500L : 2500L;
+            final long minBurst = 256 * 1024L;
+            final long maxBurst = 4 * 1024 * 1024L;
+            final long initBurst = knownDown > 0
+                    ? Math.max(minBurst, Math.min(2 * 1024 * 1024L, (long) (knownDown * 1e6 / 8.0 * 0.35 / streams)))
+                    : 512 * 1024L;
+            final long[] okBytes = new long[streams];
+            final long[] okStart = new long[streams];
+            final long[] okEnd = new long[streams];
+            final AtomicLong liveSent = new AtomicLong();
+            final AtomicLong firstStartNs = new AtomicLong(0);
+            final Thread[] workers = new Thread[streams];
+            for (int i = 0; i < streams; i++) {
+                final int idx = i;
+                workers[i] = new Thread(() -> {
+                    if (cancel != null && cancel.isCancelled()) return;
+                    javax.net.ssl.SSLSocket ssl = null;
+                    try {
+                        long sent = 0;
+                        long burst = initBurst;
+                        long st0 = 0;
+                        OutputStream out = null;
+                        InputStream in = null;
+                        while (sent < perStreamMax && (st0 == 0 || (System.nanoTime() - st0) / 1_000_000L < upLimitMs)) {
+                            if (cancel != null && cancel.isCancelled()) return;
+                            if (ssl == null) {
+                                ssl = ViaVpn.connect("speed.cloudflare.com", 443, 12000, cancel);
+                                out = ssl.getOutputStream();
+                                in = new java.io.BufferedInputStream(ssl.getInputStream(), 16384);
+                            }
+                            long curLen = Math.min(burst, perStreamMax - sent);
+                            long b0 = System.nanoTime();
+                            if (st0 == 0) {
+                                st0 = b0;
+                                firstStartNs.compareAndSet(0, st0);
+                            }
+                            String req = "POST /__up HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: DanyaVPN/2.4\r\n"
+                                    + "Connection: keep-alive\r\nContent-Type: application/octet-stream\r\n"
+                                    + "Content-Length: " + curLen + "\r\n\r\n";
+                            out.write(req.getBytes(StandardCharsets.US_ASCII));
+                            long rem = curLen;
+                            while (rem > 0) {
+                                if (cancel != null && cancel.isCancelled()) throw new java.io.InterruptedIOException("cancelled");
+                                int n = (int) Math.min(buf.length, rem);
+                                out.write(buf, 0, n);
+                                rem -= n;
+                            }
+                            out.flush();
+                            String statusLine = ViaVpn.readLine(in);
+                            if (statusLine == null) {
+                                if (cancel != null) cancel.detach(ssl);
+                                try { ssl.close(); } catch (Exception ignored) { }
+                                ssl = null;
+                                if (sent > 0) break;
+                                throw new IllegalStateException("пустой ответ");
+                            }
+                            String[] parts = statusLine.split(" ");
+                            int code = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+                            Map<String, String> hdr = ViaVpn.readHeadersAndDrain(in);
+                            if (code < 200 || code >= 300) {
+                                if (cancel == null || !cancel.isCancelled())
+                                    android.util.Log.w("DanyaVPN", "скорость вверх поток " + idx + ": HTTP " + code);
+                                break;
+                            }
+                            long b1 = System.nanoTime();
+                            sent += curLen;
+                            okBytes[idx] = sent;
+                            okStart[idx] = st0;
+                            okEnd[idx] = b1;
+                            long totalNow = liveSent.addAndGet(curLen);
+                            realBytesAcc.addAndGet(curLen);
+                            synchronized (adjLock) {
+                                syncLoopback(false, realBytesAcc.get(), rxStart, txStart, appliedExcess);
+                            }
+                            if (listener != null) {
+                                long tStart = firstStartNs.get();
+                                long elMs = tStart > 0 ? (b1 - tStart) / 1_000_000L : 0;
+                                double curUp = (tStart > 0 && b1 > tStart)
+                                        ? totalNow * 8.0 / ((b1 - tStart) / 1e9) / 1e6 : -1;
+                                float p = Math.min(0.98f, Math.max((float) totalNow / (float) totalMax, elMs / (float) upLimitMs));
+                                listener.onUpdate(2, knownDown, curUp, 0.60f + p * 0.40f);
+                            }
+                            double bSec = Math.max(0.05, (b1 - b0) / 1e9);
+                            burst = Math.max(minBurst, Math.min(maxBurst, (long) (curLen / bSec * 0.55)));
+                            if ("close".equalsIgnoreCase(hdr.get("connection"))) {
+                                if (cancel != null) cancel.detach(ssl);
+                                try { ssl.close(); } catch (Exception ignored) { }
+                                ssl = null;
+                                if (sent >= 512 * 1024L && (b1 - st0) / 1_000_000L >= 1200L) break;
+                            }
+                        }
+                    } catch (Exception e) {
+                        if (cancel == null || !cancel.isCancelled())
+                            android.util.Log.w("DanyaVPN", "скорость вверх поток " + idx + ": " + e);
+                    } finally {
+                        if (ssl != null) {
+                            if (cancel != null) cancel.detach(ssl);
+                            try { ssl.close(); } catch (Exception ignored) { }
+                        }
+                    }
+                }, "danya-up-" + i);
+                workers[i].start();
+            }
+            for (Thread w : workers) {
+                try { w.join(20_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+            if (cancel != null && cancel.isCancelled()) return -1;
+            long totalBytes = 0;
+            long minStart = Long.MAX_VALUE;
+            long maxEnd = 0;
+            for (int i = 0; i < streams; i++) {
+                if (okBytes[i] > 0 && okStart[i] > 0 && okEnd[i] > okStart[i]) {
+                    totalBytes += okBytes[i];
+                    if (okStart[i] < minStart) minStart = okStart[i];
+                    if (okEnd[i] > maxEnd) maxEnd = okEnd[i];
+                }
+            }
+            double sec = (maxEnd - minStart) / 1e9;
+            double result = totalBytes <= 0 || minStart == Long.MAX_VALUE || sec <= 0 ? -1 : totalBytes * 8.0 / sec / 1e6;
+            if (listener != null && result > 0) listener.onUpdate(2, knownDown, result, 1f);
+            return result;
+        } finally {
+            synchronized (adjLock) {
+                syncLoopback(download, realBytesAcc.get(), rxStart, txStart, appliedExcess);
             }
         }
-        double sec = (maxEnd - minStart) / 1e9;
-        return totalBytes <= 0 || minStart == Long.MAX_VALUE || sec <= 0 ? -1 : totalBytes * 8.0 / sec / 1e6;
     }
 }

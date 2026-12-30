@@ -36,6 +36,7 @@
 
           <!-- Кнопки действий + системные кнопки окна -->
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Stretch">
+            <Button Classes="dvBtn" Content="Мини-панель" Click="OnMini" VerticalAlignment="Center" />
             <Button x:Name="UpdBtn" Classes="dvBtn icon" VerticalAlignment="Center"
                     MaxWidth="240" Click="OnUpdClick" />
             <Button x:Name="AddBtn" Classes="dvBtn" VerticalAlignment="Center"
@@ -84,6 +85,13 @@
                 <StackPanel x:Name="ConnContent" Margin="16,15,16,14" Spacing="0">
                   <!-- Кнопка питания с дыханием ореола и спиннером -->
                   <Grid x:Name="PwWrap" Width="108" Height="108" HorizontalAlignment="Center" Margin="0,2,0,8" ClipToBounds="False">
+                <Canvas x:Name="Orbit" Width="232" Height="140" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                  <Ellipse Width="219" Height="84" Canvas.Left="6.5" Canvas.Top="28" Stroke="{DynamicResource AccBrush}" StrokeThickness="1" Opacity="0.43" RenderTransform="rotate(-18deg)" RenderTransformOrigin="50%,50%" />
+                  <Ellipse Width="200" Height="88" Canvas.Left="16" Canvas.Top="26" Stroke="{DynamicResource AccBrush}" StrokeThickness="1" Opacity="0.32" RenderTransform="rotate(24deg)" RenderTransformOrigin="50%,50%" />
+                  <Ellipse Width="158" Height="110" Canvas.Left="37" Canvas.Top="15" Stroke="{DynamicResource TextSoftBrush}" StrokeThickness="0.8" Opacity="0.16" RenderTransform="rotate(-8deg)" RenderTransformOrigin="50%,50%" />
+                  <Border x:Name="StarA" Width="5" Height="5" CornerRadius="3" Background="{DynamicResource AccBrush}" BoxShadow="0 0 8 2 #9054FFD3"/>
+                  <Border x:Name="StarB" Width="5" Height="5" CornerRadius="3" Background="{DynamicResource AccBrush}" BoxShadow="0 0 8 2 #9054FFD3"/>
+                </Canvas>
                     <Ellipse x:Name="PwHalo" Width="96" Height="96"
                              Fill="{DynamicResource PwHaloBrush}"
                              HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -128,12 +136,39 @@
                               Click="OnToggleClick"
                               ToolTip.Tip="Подключиться" />
                     </Border>
-                  </Grid>
+                  <Grid x:Name="GlassLens" IsVisible="False" Width="92" Height="92" IsHitTestVisible="False">
+                      <Ellipse Stroke="#78B8FFF0" StrokeThickness="1.1">
+                        <Ellipse.Fill>
+                          <LinearGradientBrush StartPoint="20%,0%" EndPoint="64%,100%">
+                            <GradientStop Color="#44FFFFFF" Offset="0"/>
+                            <GradientStop Color="#00FFFFFF" Offset="0.39"/>
+                            <GradientStop Color="#00003735" Offset="0.65"/>
+                            <GradientStop Color="#67034138" Offset="1"/>
+                          </LinearGradientBrush>
+                        </Ellipse.Fill>
+                      </Ellipse>
+                      <Canvas Width="92" Height="92">
+                        <Ellipse x:Name="LensGlint" Canvas.Left="13" Canvas.Top="7" Width="43" Height="17" RenderTransform="rotate(-25deg)" RenderTransformOrigin="50%,50%">
+                          <Ellipse.Fill>
+                            <LinearGradientBrush StartPoint="50%,0%" EndPoint="50%,100%">
+                              <GradientStop Color="#9CFFFFFF" Offset="0"/>
+                              <GradientStop Color="#00FFFFFF" Offset="1"/>
+                            </LinearGradientBrush>
+                          </Ellipse.Fill>
+                        </Ellipse>
+                        <Path Data="M 8,66 Q 29,81 65,86 M 84,66 Q 63,81 27,86" Stroke="#50ECFFF9" StrokeThickness="1" />
+                      </Canvas>
+                    </Grid></Grid>
 
+              <Button Classes="ghostBtn" Click="OnDetails" HorizontalAlignment="Center" ToolTip.Tip="Сведения о подключении">
+                <StackPanel Orientation="Horizontal" Spacing="8">
                   <TextBlock x:Name="StatusText" Text="Отключено"
                              FontSize="20" FontWeight="SemiBold"
                              Foreground="{DynamicResource TextBrush}"
                              HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                  <TextBlock Text="›" VerticalAlignment="Center" FontSize="20" Foreground="{DynamicResource MutedBrush}"/>
+                </StackPanel>
+              </Button>
 
                   <StackPanel x:Name="SubRow" Orientation="Horizontal" Spacing="5"
                               HorizontalAlignment="Center" Margin="0,4,0,0" MinHeight="18" />
@@ -206,9 +241,9 @@
                         Background="{DynamicResource RimTopBrush}" Opacity="0.85" IsHitTestVisible="False" />
                 <StackPanel Margin="15,12,15,11" Spacing="0">
                   <Grid ColumnDefinitions="*,8,Auto" Margin="2,0,0,8">
-                    <TextBlock Grid.Column="0" Text="Что идёт через VPN"
-                               FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap"
-                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="0" Text="Маршрутизация"
+                               FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
                     <Border Grid.Column="2" CornerRadius="999" Padding="9,3" MaxWidth="168"
                             Background="{DynamicResource HoverBrush}"
                             BorderThickness="0"
@@ -254,22 +289,17 @@
                       <TextBlock x:Name="RuBaseText" Text="RU-база: встроенные"
                                  FontSize="11" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="RuDateText" Text="Без утечек"
+                    <TextBlock Grid.Column="1" x:Name="RuDateText" Text="Дата неизвестна"
                                FontSize="11" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                   </Grid>
                 </StackPanel>
               </Panel>
             </Border>
 
-            <!-- Трафик за сеанс -->
-            <TextBlock x:Name="TrafficText" Text="" IsVisible="False"
-                       FontSize="12" Foreground="{DynamicResource MutedBrush}"
-                       HorizontalAlignment="Center" Margin="0,0,0,2" />
           </StackPanel>
         </ScrollViewer>
-
         <!-- Правая колонка: серверы -->
-        <Grid Grid.Column="2" RowDefinitions="Auto,*">
+        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*,Auto">
           <Grid Grid.Row="0" ColumnDefinitions="Auto,10,*,10,Auto" Margin="8,6,8,8">
             <TextBlock Grid.Column="0" Text="Серверы" FontSize="16.5" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
@@ -294,17 +324,84 @@
             </Border>
 
             <Button Grid.Column="4" x:Name="PingAllBtn" Classes="dvBtn"
-                    ToolTip.Tip="Проверить задержку всех серверов во всех группах"
+                    ToolTip.Tip="Проверить задержку выбранной группы"
                     Click="OnPingAllClick" />
           </Grid>
-
+          <ScrollViewer Grid.Row="1" Margin="8,4,8,2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="GroupTabs" Orientation="Horizontal" Spacing="6"/>
+          </ScrollViewer>
           <!-- Список групп/серверов или онбординг -->
-          <ScrollViewer Grid.Row="1" x:Name="ListScroll"
+          <ScrollViewer Grid.Row="2" x:Name="ListScroll"
                         HorizontalScrollBarVisibility="Disabled"
                         VerticalScrollBarVisibility="Auto"
                         Padding="8,6,8,14">
             <StackPanel x:Name="ListPanel" Spacing="12" />
           </ScrollViewer>
+          <Border x:Name="PlotCard" Grid.Row="3" Margin="8,0,8,7" CornerRadius="19" ClipToBounds="True"
+                  Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1">
+            <Grid RowDefinitions="*,45">
+              <Button x:Name="AtlasButton" Click="OnAtlasPlot" Classes="ghostBtn" Padding="0" BorderThickness="0"
+                      HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                      VerticalContentAlignment="Stretch" ToolTip.Tip="Открыть график за минуту">
+                <Grid ColumnDefinitions="29*,71*" ClipToBounds="True">
+                  <Viewbox Grid.Column="1" Stretch="Uniform" VerticalAlignment="Bottom" HorizontalAlignment="Right">
+                    <Canvas Width="390" Height="168" IsHitTestVisible="False">
+                      <Ellipse Width="350" Height="155" Canvas.Left="28" Canvas.Top="0">
+                        <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#4654E8DE" Offset="0"/><GradientStop Color="#0054E8DE" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+                      </Ellipse>
+                      <Image Source="/Assets/Atlas.png" Width="390" Height="168"/>
+                      <Path x:Name="AtlasGlow" StrokeThickness="7" Stroke="#2550FFCB" IsVisible="False"/><Path x:Name="AtlasArc" StrokeThickness="1.9" Stroke="#9DF8DD"/>
+                      <Border x:Name="AtlasLight" Background="White" Width="5" Height="5" CornerRadius="3" BoxShadow="0 0 8 3 #CC62FFE1"/>
+                      <Border x:Name="AtlasOrigin" Canvas.Left="255" Canvas.Top="81.5" CornerRadius="8" Background="#B1DCFF" BorderBrush="#5489B1" BorderThickness="4" Width="14" Height="14"/>
+                      <TextBlock x:Name="OriginText" Canvas.Left="275" Canvas.Top="79" Text="Москва" Foreground="White" FontSize="12" FontWeight="SemiBold" Background="#88102432" Padding="4,1"/>
+                      <Border x:Name="AtlasTarget" CornerRadius="8" Background="#B3FFDF" BorderBrush="#268A74" BorderThickness="4" Width="15" Height="15" BoxShadow="0 0 15 5 #8054F8BE"/>
+                      <TextBlock x:Name="CityName" Width="143" TextAlignment="Right" FontSize="12" Foreground="White" FontWeight="SemiBold"/>
+                    </Canvas>
+                  </Viewbox>
+                  <StackPanel Grid.ColumnSpan="2" Margin="20,0,0,0" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Left">
+                    <TextBlock x:Name="AtlasCaption" Text="Выход через VPN" Foreground="{DynamicResource MutedBrush}" FontSize="12"/>
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                      <ContentControl x:Name="PlaceFlag" VerticalAlignment="Center"/>
+                      <TextBlock x:Name="AtlasName" FontSize="21" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" MaxWidth="190" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <TextBlock x:Name="AtlasProto" FontSize="12" Foreground="{DynamicResource TextSoftBrush}" MaxWidth="205" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
+                    <Border Background="{DynamicResource HoverBrush}" Padding="11,6" CornerRadius="10" HorizontalAlignment="Left">
+                      <StackPanel Orientation="Horizontal" Spacing="7">
+                        <Path VerticalAlignment="Center" StrokeThickness="1.5" Stroke="{DynamicResource AccBrush}" Data="M0,8 L4,8 6,2 10,13 13,5 15,8 19,8"/>
+                        <TextBlock Text="График  ›" FontSize="12" Foreground="{DynamicResource TextBrush}"/>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Grid x:Name="AtlasGraph" IsVisible="False" RowDefinitions="Auto,*" Margin="16,12">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                  <Button Classes="dvBtn" Content="‹  Маршрут" Click="OnAtlasBack"/>
+                  <TextBlock Grid.Column="1" Text="За минуту" Margin="12,0" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" FontSize="12"/>
+                  <Button Grid.Column="2" x:Name="LatencyChoice" Classes="dvBtn" Content="Задержка" Click="OnLatencyChart"/>
+                  <Button Grid.Column="3" x:Name="ReceiveChoice" Classes="dvBtn" Content="Приём" Click="OnReceiveChart" Margin="4,0,0,0"/>
+                </Grid>
+                <Grid Grid.Row="1" ColumnDefinitions="138,*" Margin="0,10,0,0">
+                  <StackPanel VerticalAlignment="Center" Spacing="4">
+                    <TextBlock x:Name="Rate" FontWeight="SemiBold" FontSize="21" Foreground="{DynamicResource TextBrush}"/>
+                    <TextBlock x:Name="Peak" FontSize="12" Foreground="{DynamicResource MutedBrush}"/>
+                  </StackPanel>
+                  <Canvas Grid.Column="1" x:Name="Plot" Height="76" ClipToBounds="True" Background="Transparent">
+                    <Path x:Name="Wash"/>
+                    <Path x:Name="Trace" StrokeThickness="2"/>
+                    <Ellipse x:Name="TipDot" Width="7" Height="7"/>
+                    <Border x:Name="Guide" Height="76" Width="1" Background="{DynamicResource MutedBrush}" Opacity="0.55" IsVisible="False"/>
+                  </Canvas>
+                </Grid>
+              </Grid>
+              <Border Grid.Row="1" Background="{DynamicResource RowHoverBrush}" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Line2Brush}" Padding="18,0,12,0">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock x:Name="TrafficText" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSoftBrush}"/>
+                  <Button Grid.Column="1" Classes="ghostBtn" Content="Сведения  ›" Click="OnDetails"/>
+                </Grid>
+              </Border>
+            </Grid>
+          </Border>
         </Grid>
       </Grid>
     </Grid>
@@ -424,7 +521,7 @@
     </Border>
 
     <!-- 4. Настройки -->
-    <Border x:Name="DlgSettings" Classes="dvDialog" IsVisible="False" Width="520" MaxHeight="600"
+    <Border x:Name="DlgSettings" Classes="dvDialog" IsVisible="False" Width="768" Height="419"
             HorizontalAlignment="Center" VerticalAlignment="Center"
             CornerRadius="22" Padding="20"
             Background="{DynamicResource DlgBgBrush}"
@@ -437,12 +534,17 @@
           <Button Grid.Column="1" x:Name="DlgSettingsClose" Classes="dvBtn icon" ToolTip.Tip="Закрыть (Esc)" Click="OnCloseAll" />
         </Grid>
 
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
-                      VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
-          <StackPanel Spacing="0">
-            <!-- Защита и система -->
-            <TextBlock Text="Защита и система" FontSize="11.5" FontWeight="SemiBold"
-                       Foreground="{DynamicResource AccTextBrush}" Margin="4,2,4,6" />
+<Grid Grid.Row="1" ColumnDefinitions="184,*">
+<StackPanel Margin="0,0,16,0" Spacing="6">
+<Button Name="ProtectionNav" Classes="dvBtn" Content="Защита" Tag="0" Click="OnSection"/>
+<Button Name="SystemNav" Classes="dvBtn" Content="Система" Tag="1" Click="OnSection"/>
+<Button Name="AppearanceNav" Classes="dvBtn" Content="Внешний вид" Tag="2" Click="OnSection"/>
+<Button Name="UpdatesNav" Classes="dvBtn" Content="Обновления" Tag="3" Click="OnSection"/>
+</StackPanel>
+<ScrollViewer Name="SectionScroll" Grid.Column="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+<StackPanel Margin="4,0,12,0">
+<StackPanel Name="ProtectionPage">
+<TextBlock Text="Защита соединения" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,16"/>
             <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"
                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ClipToBounds="True">
               <StackPanel>
@@ -473,7 +575,13 @@
                     </Border>
                   </Grid>
                 </Button>
-                <Border Height="1" Background="{DynamicResource LineBrush}" />
+              </StackPanel>
+            </Border>
+</StackPanel><StackPanel Name="SystemPage" IsVisible="False">
+<TextBlock Text="Система и файлы" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,16"/>
+            <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"
+                    BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ClipToBounds="True">
+              <StackPanel>
                 <Button Classes="setRowBtn" Click="OnAutostartClick">
                   <Grid ColumnDefinitions="*,14,Auto">
                     <StackPanel Grid.Column="0" Spacing="3">
@@ -487,12 +595,55 @@
                     </Border>
                   </Grid>
                 </Button>
+                <Border Height="1" Background="{DynamicResource LineBrush}" />
+                <Button Classes="setRowBtn" Click="OnOpenFolderClick">
+                  <Grid ColumnDefinitions="*,14,Auto">
+                    <StackPanel Grid.Column="0" Spacing="3">
+                      <TextBlock Text="Папка программы" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                      <TextBlock Text="Настройки, ядро Xray, журнал" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+                    </StackPanel>
+                    <ContentControl Grid.Column="2" x:Name="FolderChevIcon" Width="18" Height="18" VerticalAlignment="Center" />
+                  </Grid>
+                </Button>
               </StackPanel>
             </Border>
-
-            <!-- Обновления и базы -->
-            <TextBlock Text="Обновления и базы" FontSize="11.5" FontWeight="SemiBold"
-                       Foreground="{DynamicResource AccTextBrush}" Margin="4,14,4,6" />
+</StackPanel><StackPanel Name="AppearancePage" IsVisible="False">
+<TextBlock Text="Внешний вид" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,16"/>
+            <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"
+                    BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ClipToBounds="True">
+              <StackPanel>
+                <Grid ColumnDefinitions="*,14,Auto" Margin="14,12">
+                  <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Text="Тема" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                    <TextBlock Text="Внешний вид окна" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
+                  </StackPanel>
+                  <Border Grid.Column="2" CornerRadius="14" Padding="3" Width="280"
+                          Background="{DynamicResource SegBgBrush}"
+                          BorderThickness="0"
+                          VerticalAlignment="Center">
+                    <Grid x:Name="ThemeGrid" ColumnDefinitions="*,*,*">
+                      <Border x:Name="ThemeThumb" Grid.Column="0" CornerRadius="11"
+                              Background="{DynamicResource SegActiveBgBrush}"
+                              BoxShadow="{DynamicResource SegActiveShadow}"
+                              BorderBrush="{DynamicResource SegActiveBorderBrush}"
+                              BorderThickness="1"
+                              IsHitTestVisible="False" RenderTransform="translateX(0px)">
+                        <Border.Transitions>
+                          <Transitions>
+                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.26" Easing="CubicEaseOut" />
+                          </Transitions>
+                        </Border.Transitions>
+                      </Border>
+                    </Grid>
+                  </Border>
+                </Grid>
+                <Border Height="1" Background="{DynamicResource LineBrush}" />
+            <Button Classes="setRowBtn" Click="OnMotion"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Анимация орбит и маршрута" Foreground="{DynamicResource TextBrush}"/><Border Name="TgMotion" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgMotionKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
+<Button Classes="setRowBtn" Click="OnCompact"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Компактная мини-панель" Foreground="{DynamicResource TextBrush}"/><Border Name="TgCompact" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgCompactKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
+              </StackPanel>
+            </Border>
+</StackPanel><StackPanel Name="UpdatesPage" IsVisible="False">
+<TextBlock Text="Обновления и базы" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,16"/>
             <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"
                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ClipToBounds="True">
               <StackPanel>
@@ -535,52 +686,7 @@
                 </StackPanel>
               </StackPanel>
             </Border>
-
-            <!-- Внешний вид и файлы -->
-            <TextBlock Text="Внешний вид и файлы" FontSize="11.5" FontWeight="SemiBold"
-                       Foreground="{DynamicResource AccTextBrush}" Margin="4,14,4,6" />
-            <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"
-                    BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ClipToBounds="True">
-              <StackPanel>
-                <Grid ColumnDefinitions="*,14,Auto" Margin="14,12">
-                  <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                    <TextBlock Text="Тема" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
-                    <TextBlock Text="Внешний вид окна" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
-                  </StackPanel>
-                  <Border Grid.Column="2" CornerRadius="14" Padding="3" Width="280"
-                          Background="{DynamicResource SegBgBrush}"
-                          BorderThickness="0"
-                          VerticalAlignment="Center">
-                    <Grid x:Name="ThemeGrid" ColumnDefinitions="*,*,*">
-                      <Border x:Name="ThemeThumb" Grid.Column="0" CornerRadius="11"
-                              Background="{DynamicResource SegActiveBgBrush}"
-                              BoxShadow="{DynamicResource SegActiveShadow}"
-                              BorderBrush="{DynamicResource SegActiveBorderBrush}"
-                              BorderThickness="1"
-                              IsHitTestVisible="False" RenderTransform="translateX(0px)">
-                        <Border.Transitions>
-                          <Transitions>
-                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.26" Easing="CubicEaseOut" />
-                          </Transitions>
-                        </Border.Transitions>
-                      </Border>
-                    </Grid>
-                  </Border>
-                </Grid>
-                <Border Height="1" Background="{DynamicResource LineBrush}" />
-                <Button Classes="setRowBtn" Click="OnOpenFolderClick">
-                  <Grid ColumnDefinitions="*,14,Auto">
-                    <StackPanel Grid.Column="0" Spacing="3">
-                      <TextBlock Text="Папка программы" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
-                      <TextBlock Text="Настройки, ядро Xray, журнал" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
-                    </StackPanel>
-                    <ContentControl Grid.Column="2" x:Name="FolderChevIcon" Width="18" Height="18" VerticalAlignment="Center" />
-                  </Grid>
-                </Button>
-              </StackPanel>
-            </Border>
-          </StackPanel>
-        </ScrollViewer>
+</StackPanel></StackPanel></ScrollViewer></Grid>
       </Grid>
     </Border>
 
@@ -593,7 +699,7 @@
             BoxShadow="{DynamicResource DlgShadow}">
       <StackPanel Spacing="12">
         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,2">
-          <TextBlock Grid.Column="0" Text="Статистика" FontSize="18" FontWeight="SemiBold"
+          <TextBlock Grid.Column="0" Text="Сведения о подключении" FontSize="18" FontWeight="SemiBold"
                      Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
           <Button Grid.Column="1" x:Name="DlgStatsClose" Classes="dvBtn icon" ToolTip.Tip="Закрыть (Esc)" Click="OnCloseAll" />
         </Grid>

@@ -28,7 +28,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /** VPN: виртуальный адаптер Android + ядро Xray (libv2ray). */
 public final class DanyaVpnService extends VpnService {
     static final int MTU = 1500;
-    static final String ACTION_START = "cc.danya.vpn.START", ACTION_STOP = "cc.danya.vpn.STOP";
+    static final String ACTION_START = "cc.danya.vpn.START", ACTION_STOP = "cc.danya.vpn.STOP",
+            ACTION_RECONFIGURE = "cc.danya.vpn.RECONFIGURE";
     private static final String TAG = "DanyaVPN";
     private static final String CHANNEL = "vpn";
 
@@ -38,6 +39,10 @@ public final class DanyaVpnService extends VpnService {
     static volatile State state = State.OFF;
     static volatile String message = "";
     static volatile long since = 0;
+    /** Начало пользовательского сеанса (сохраняется при смене маршрутизации, сбрасывается при остановке/смене сервера). */
+    static volatile long userSessionSince = 0;
+    static volatile boolean reconfiguring;
+    static volatile int networkChangeSeq;
     static volatile int pingMs = -1;
     static volatile String serverHost = "";
     /** Ссылка сервера, к которому реально подключены (выбранный может отличаться). */
@@ -46,17 +51,19 @@ public final class DanyaVpnService extends VpnService {
     static volatile java.util.List<String> activeAutoNames = java.util.Collections.emptyList();
     static volatile java.util.List<String> activeAutoLinks = java.util.Collections.emptyList();
     private static long rx0, tx0;
-    /** Сколько из текущего сеанса уже записано в «трафик за месяц». */
+    private static long carrySessionRx, carrySessionTx;
+    private static volatile long loopbackRxExcess, loopbackTxExcess;
+    /** Сколько из текущей ноги туннеля уже записано в «трафик за месяц». */
     private static long savedBytes;
 
-    /** Дописать накопленное в месячный счётчик (чтобы не терять при обновлении или убийстве процесса). */
+    /** Дописать накопленное текущей ноги в месячный счётчик (без двойного подсчёта при реконфигурации). */
     static synchronized void flushTraffic(Context c) {
-        long s = sessionBytes();
+        long s = currentLegBytes();
         if (s > savedBytes) { new Prefs(c).addMonthBytes(s - savedBytes); savedBytes = s; }
     }
 
-    /** Ещё не записанная часть сеанса — для экрана «за месяц». */
-    static long unsavedBytes() { return Math.max(0, sessionBytes() - savedBytes); }
+    /** Ещё не записанная часть текущей ноги — для экрана «за месяц». */
+    static long unsavedBytes() { return Math.max(0, currentLegBytes() - savedBytes); }
     static final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     private ParcelFileDescriptor tun;
@@ -78,6 +85,7 @@ public final class DanyaVpnService extends VpnService {
 
     enum Health { NONE, CHECKING, OK, FAILED }
     static volatile Health health = Health.NONE;
+    static volatile boolean healthRechecking;
     static long checkedAt;
     static long checkMs = -1;
     static String healthDetail = "";
@@ -97,6 +105,15 @@ public final class DanyaVpnService extends VpnService {
 
     /** Синхронная проверка задержки (вызывать из фонового потока до теста скорости). */
     static void checkNowSync() {
+        checkNowSync(false);
+    }
+
+    /**
+     * Синхронная проверка задержки.
+     * Если silent == true и соединение уже подтверждено (Health.OK), статус не сбрасывается в CHECKING —
+     * показывается только тихий флаг healthRechecking. Реальная ошибка по-прежнему переводит в Health.FAILED.
+     */
+    static void checkNowSync(boolean silent) {
         DanyaVpnService service = activeService;
         if (service == null) return;
         CoreClient session = liveCore;
@@ -108,10 +125,15 @@ public final class DanyaVpnService extends VpnService {
                 if (isActiveCore(session) && !service.networkChanging && !service.healthPending) {
                     service.healthPending = true;
                     tokenHolder[0] = service.healthGeneration;
-                    health = Health.CHECKING;
-                    checkMs = -1;
-                    checkedAt = 0;
-                    service.publishState();
+                    if (silent && health == Health.OK) {
+                        healthRechecking = true;
+                    } else {
+                        healthRechecking = false;
+                        health = Health.CHECKING;
+                        checkMs = -1;
+                        checkedAt = 0;
+                        service.publishState();
+                    }
                 }
             } finally {
                 prep.countDown();
@@ -127,6 +149,8 @@ public final class DanyaVpnService extends VpnService {
             try {
                 if (!service.isCurrentProbe(session, token)) return;
                 service.healthPending = false;
+                healthRechecking = false;
+                reconfiguring = false;
                 checkMs = result.ms;
                 checkedAt = System.currentTimeMillis();
                 healthDetail = result.detail;
@@ -173,11 +197,74 @@ public final class DanyaVpnService extends VpnService {
         }
     }
 
-    /** Байты за сеанс (всё, что прошло через ядро). */
-    static long sessionBytes() {
+    /** Переконфигурация маршрутизации без сброса пользовательского таймера и счётчика сеанса. */
+    static void reconfigureIfRunning(Context c) {
+        if (state == State.ON || state == State.CONNECTING) {
+            c.startService(new Intent(c, DanyaVpnService.class).setAction(ACTION_RECONFIGURE));
+        }
+    }
+
+    static long rawUidRxDelta() {
         if (state != State.ON) return 0;
-        int uid = Process.myUid();
-        return Math.max(0, TrafficStats.getUidRxBytes(uid) - rx0) + Math.max(0, TrafficStats.getUidTxBytes(uid) - tx0);
+        long v = TrafficStats.getUidRxBytes(Process.myUid());
+        return v < 0 ? 0 : Math.max(0, v - rx0);
+    }
+
+    static long rawUidTxDelta() {
+        if (state != State.ON) return 0;
+        long v = TrafficStats.getUidTxBytes(Process.myUid());
+        return v < 0 ? 0 : Math.max(0, v - tx0);
+    }
+
+    /** Компенсирует дублирование loopback-трафика (127.0.0.1:SPD_PORT) того же UID во время теста скорости. */
+    static synchronized void adjustLoopbackAfterSpeed(boolean download, long realBytes, long uidRxDelta, long uidTxDelta) {
+        if (state != State.ON || realBytes <= 0) return;
+        if (download) {
+            if (uidTxDelta >= (long) (realBytes * 0.7)) {
+                loopbackRxExcess += Math.min(realBytes, Math.max(0, uidRxDelta - realBytes));
+                loopbackTxExcess += Math.min(realBytes, Math.max(0, uidTxDelta));
+            }
+        } else {
+            if (uidRxDelta >= (long) (realBytes * 0.7)) {
+                loopbackTxExcess += Math.min(realBytes, Math.max(0, uidTxDelta - realBytes));
+                loopbackRxExcess += Math.min(realBytes, Math.max(0, uidRxDelta));
+            }
+        }
+    }
+
+    static synchronized void addLoopbackExcess(long rxInc, long txInc) {
+        if (state != State.ON) return;
+        if (rxInc > 0) loopbackRxExcess += rxInc;
+        if (txInc > 0) loopbackTxExcess += txInc;
+    }
+
+    private static long currentLegRx() {
+        if (state != State.ON) return 0;
+        return Math.max(0, rawUidRxDelta() - loopbackRxExcess);
+    }
+
+    private static long currentLegTx() {
+        if (state != State.ON) return 0;
+        return Math.max(0, rawUidTxDelta() - loopbackTxExcess);
+    }
+
+    private static long currentLegBytes() {
+        return currentLegRx() + currentLegTx();
+    }
+
+    static long sessionRxBytes() {
+        if (state == State.ON || reconfiguring) return carrySessionRx + currentLegRx();
+        return 0;
+    }
+
+    static long sessionTxBytes() {
+        if (state == State.ON || reconfiguring) return carrySessionTx + currentLegTx();
+        return 0;
+    }
+
+    /** Байты за пользовательский сеанс (сохраняются при смене маршрутизации, без дублирования loopback). */
+    static long sessionBytes() {
+        return sessionRxBytes() + sessionTxBytes();
     }
 
     private void set(State s, String msg) {
@@ -202,22 +289,46 @@ public final class DanyaVpnService extends VpnService {
             return START_NOT_STICKY;
         }
         if ("cc.danya.vpn.RESTART".equals(action) && !wanted) return START_NOT_STICKY;
-        if (!wanted || "cc.danya.vpn.RESTART".equals(action)) requestStart();
+        if (ACTION_RECONFIGURE.equals(action)) {
+            if (!wanted) return START_NOT_STICKY;
+            requestStart(true);
+            return START_STICKY;
+        }
+        if (!wanted || "cc.danya.vpn.RESTART".equals(action)) requestStart(false);
         return START_STICKY;
     }
 
     private int invalidateSession() {
+        return invalidateSession(false);
+    }
+
+    private int invalidateSession(boolean keepUserSession) {
         int token = ++generation;
         main.removeCallbacks(watchdog);
         main.removeCallbacks(updateCheck);
         main.removeCallbacks(netRestart);
+        main.removeCallbacks(netRestartRetry);
+        main.removeCallbacks(networkLostGrace);
         if (state == State.ON) flushTraffic(this);
+        if (keepUserSession) {
+            carrySessionRx += currentLegRx();
+            carrySessionTx += currentLegTx();
+            if (userSessionSince <= 0) userSessionSince = since;
+            reconfiguring = true;
+        } else {
+            carrySessionRx = 0;
+            carrySessionTx = 0;
+            userSessionSince = 0;
+            reconfiguring = false;
+        }
         liveCore = null;
         if (activeService == this) activeService = null;
         networkChanging = false;
         resetHealth(Health.NONE);
         pingMs = -1;
         since = 0;
+        loopbackRxExcess = 0;
+        loopbackTxExcess = 0;
         autoConnected = false;
         activeAutoNames = java.util.Collections.emptyList();
         activeAutoLinks = java.util.Collections.emptyList();
@@ -227,10 +338,15 @@ public final class DanyaVpnService extends VpnService {
     }
 
     private void requestStart() {
+        requestStart(false);
+    }
+
+    private void requestStart(boolean reconfigure) {
         wanted = true;
-        int token = invalidateSession();
-        set(State.CONNECTING, "Подключаюсь…");
-        showNotification("Подключаюсь…");
+        int token = invalidateSession(reconfigure);
+        String msg = reconfigure ? "Применяем настройки…" : "Подключаюсь…";
+        set(State.CONNECTING, msg);
+        showNotification(msg);
         watchNetwork();
         lifecycle.execute(() -> {
             if (token != generation) return;
@@ -370,8 +486,12 @@ public final class DanyaVpnService extends VpnService {
         int uid = Process.myUid();
         rx0 = TrafficStats.getUidRxBytes(uid);
         tx0 = TrafficStats.getUidTxBytes(uid);
+        loopbackRxExcess = 0;
+        loopbackTxExcess = 0;
         savedBytes = 0;
-        since = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        since = now;
+        if (userSessionSince <= 0) userSessionSince = now;
         set(State.ON, "");
         p.wasOn(true);
         main.postDelayed(updateCheck, 60_000);
@@ -423,6 +543,7 @@ public final class DanyaVpnService extends VpnService {
     private void resetHealth(Health next) {
         healthGeneration++;
         healthPending = false;
+        healthRechecking = false;
         checkedAt = 0;
         checkMs = -1;
         healthDetail = "";
@@ -440,9 +561,12 @@ public final class DanyaVpnService extends VpnService {
         int token = healthGeneration;
         healthPending = true;
         if (!periodic || health == Health.NONE || health == Health.CHECKING) {
+            healthRechecking = false;
             health = Health.CHECKING;
             checkMs = -1;
             checkedAt = 0;
+        } else {
+            healthRechecking = true;
         }
         publishState();
         probes.execute(() -> {
@@ -451,6 +575,8 @@ public final class DanyaVpnService extends VpnService {
             main.post(() -> {
                 if (!isCurrentProbe(session, token)) return;
                 healthPending = false;
+                healthRechecking = false;
+                reconfiguring = false;
                 checkMs = result.ms;
                 checkedAt = System.currentTimeMillis();
                 healthDetail = result.detail;
@@ -469,12 +595,19 @@ public final class DanyaVpnService extends VpnService {
     private void markNetworkChanging(boolean available) {
         if (state != State.ON) return;
         networkChanging = true;
-        resetHealth(available ? Health.CHECKING : Health.FAILED);
         if (!available) {
+            resetHealth(Health.FAILED);
             healthDetail = "Физическая сеть недоступна";
             checkedAt = System.currentTimeMillis();
+            publishState();
+        } else if (health != Health.OK) {
+            resetHealth(Health.CHECKING);
+            publishState();
+        } else {
+            healthGeneration++;
+            healthPending = false;
+            healthRechecking = false;
         }
-        publishState();
     }
 
     private android.net.ConnectivityManager.NetworkCallback netCb;
@@ -488,6 +621,11 @@ public final class DanyaVpnService extends VpnService {
         main.postDelayed(refreshNetwork, 1500);
     }
     private volatile android.net.Network underlyingNetwork;
+    private final Runnable networkLostGrace = () -> {
+        if (state == State.ON && underlyingNetwork == null) {
+            markNetworkChanging(false);
+        }
+    };
     private boolean networkObserved;
 
     private final Runnable updateCheck = new Runnable() {
@@ -524,7 +662,16 @@ public final class DanyaVpnService extends VpnService {
         networkObserved = true;
         netCb = new android.net.ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(android.net.Network network) {
-                main.post(() -> { if (netCb == this) updateUnderlyingNetwork(cm); });
+                main.post(() -> {
+                    if (netCb != this) return;
+                    android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                    if (caps != null && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                        applyUnderlyingNetwork(network);
+                        scheduleNetworkRefresh();
+                    } else {
+                        updateUnderlyingNetwork(cm);
+                    }
+                });
             }
 
             @Override public void onCapabilitiesChanged(android.net.Network network, android.net.NetworkCapabilities caps) {
@@ -540,10 +687,27 @@ public final class DanyaVpnService extends VpnService {
                 main.post(() -> {
                     if (netCb != this) return;
                     if (!network.equals(underlyingNetwork)) return;
+                    android.net.Network active = cm.getActiveNetwork();
+                    android.net.NetworkCapabilities activeCaps = active == null ? null : cm.getNetworkCapabilities(active);
+                    if (active != null && !active.equals(network) && activeCaps != null
+                            && !activeCaps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                        applyUnderlyingNetwork(active);
+                        scheduleNetworkRefresh();
+                        return;
+                    }
                     underlyingNetwork = null;
-                    markNetworkChanging(false);
                     main.removeCallbacks(netRestart);
-                    setUnderlyingNetworks(new android.net.Network[0]);
+                    main.removeCallbacks(netRestartRetry);
+                    main.removeCallbacks(networkLostGrace);
+                    setUnderlyingNetworks(null);
+                    if (state == State.ON) {
+                        networkChanging = true;
+                        healthGeneration++;
+                        healthPending = false;
+                        healthRechecking = false;
+                        main.postDelayed(networkLostGrace, 2500);
+                    }
+                    scheduleNetworkRefresh();
                 });
             }
         };
@@ -586,17 +750,33 @@ public final class DanyaVpnService extends VpnService {
     private void applyUnderlyingNetwork(android.net.Network network) {
         if (java.util.Objects.equals(underlyingNetwork, network)) return;
         underlyingNetwork = network;
-        if (networkObserved) markNetworkChanging(network != null);
+        main.removeCallbacks(networkLostGrace);
         main.removeCallbacks(netRestart);
-        setUnderlyingNetworks(network == null ? new android.net.Network[0] : new android.net.Network[]{network});
+        main.removeCallbacks(netRestartRetry);
+        if (networkObserved && network != null) networkChangeSeq++;
+        if (networkObserved) {
+            if (network != null) {
+                markNetworkChanging(true);
+            } else if (state == State.ON) {
+                networkChanging = true;
+                healthGeneration++;
+                healthPending = false;
+                healthRechecking = false;
+                main.postDelayed(networkLostGrace, 2500);
+            }
+        }
+        setUnderlyingNetworks(network == null ? null : new android.net.Network[]{network});
         if (network != null) {
             if (networkObserved && wanted) main.postDelayed(netRestart, 1800);
         }
     }
 
-    // После смены сети (Wi-Fi ↔ 4G) сначала мягко проверяем, живой ли текущий туннель.
+    private final Runnable netRestart = () -> runNetRestartCheck(0);
+    private final Runnable netRestartRetry = () -> runNetRestartCheck(1);
+
+    // После смены сети (Wi-Fi ↔ 4G) мягко проверяем, живой ли текущий туннель (одиночный HTTPS-запрос + 1 повтор).
     // Если связь есть — не рвём активные соединения перезапуском :core; если нет — переподключаем.
-    private final Runnable netRestart = () -> {
+    private void runNetRestartCheck(int attempt) {
         if (!wanted || underlyingNetwork == null) return;
         CoreClient session = liveCore;
         if (state != State.ON || !isActiveCore(session)) {
@@ -607,25 +787,33 @@ public final class DanyaVpnService extends VpnService {
         int token = healthGeneration;
         probes.execute(() -> {
             if (!isCurrentProbe(session, token)) return;
-            ViaVpn.HealthResult result = ViaVpn.checkWarmHealth();
+            ViaVpn.HealthResult result = ViaVpn.checkHealth(url -> {
+                if (!isCurrentProbe(session, token)) throw new java.util.concurrent.CancellationException();
+                return ViaVpn.status(url);
+            });
             main.post(() -> {
                 if (!wanted || underlyingNetwork == null || !isCurrentProbe(session, token)) return;
                 if (result.ms > 0) {
                     networkChanging = false;
+                    reconfiguring = false;
                     watchFails = 0;
                     checkMs = result.ms;
                     checkedAt = System.currentTimeMillis();
                     healthDetail = result.detail;
                     health = Health.OK;
                     publishState();
-                    Log.i(TAG, "смена сети без обрыва: канал живой (" + result.ms + " мс)");
+                    Log.i(TAG, "смена сети без обрыва: канал живой (" + result.ms + " мс, попытка " + (attempt + 1) + ")");
+                } else if (attempt == 0) {
+                    Log.i(TAG, "смена сети: первая проверка не прошла (" + result.detail + "), повтор через 2 с");
+                    main.removeCallbacks(netRestartRetry);
+                    main.postDelayed(netRestartRetry, 2000);
                 } else {
-                    Log.i(TAG, "перезапуск ядра: после смены сети канал не отвечает");
+                    Log.i(TAG, "перезапуск ядра: после смены сети канал не отвечает (" + result.detail + ")");
                     requestStart();
                 }
             });
         });
-    };
+    }
 
     private void unwatchNetwork() {
         if (screenOn != null) {
@@ -633,6 +821,9 @@ public final class DanyaVpnService extends VpnService {
             screenOn = null;
         }
         main.removeCallbacks(refreshNetwork);
+        main.removeCallbacks(netRestart);
+        main.removeCallbacks(netRestartRetry);
+        main.removeCallbacks(networkLostGrace);
         android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
         if (netCb != null) {
             try { cm.unregisterNetworkCallback(netCb); } catch (Exception ignored) { }
@@ -676,12 +867,15 @@ public final class DanyaVpnService extends VpnService {
     }
 
     private void holdErrorState(String reason) {
+        reconfiguring = false;
         if (new Prefs(this).killSwitch() && tun != null) {
             liveCore = null;
             if (activeService == this) activeService = null;
             main.removeCallbacks(watchdog);
             main.removeCallbacks(updateCheck);
             main.removeCallbacks(netRestart);
+            main.removeCallbacks(netRestartRetry);
+            main.removeCallbacks(networkLostGrace);
             resetHealth(Health.FAILED);
             set(State.ERROR, reason + " Kill Switch блокирует трафик — переподключите или выключите VPN.");
             showNotification("Kill Switch активен · " + reason);

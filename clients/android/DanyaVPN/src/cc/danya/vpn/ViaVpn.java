@@ -24,13 +24,49 @@ import javax.net.ssl.SSLSocketFactory;
  * (Встроенный HttpURLConnection не передаёт пароль прокси в CONNECT.)
  */
 final class ViaVpn {
+    /** Токен отмены активных HTTPS-запросов: закрывает сокеты и прерывает блокирующее чтение/запись. */
+    static final class CancelToken {
+        private volatile boolean cancelled;
+        private final java.util.List<Socket> sockets = new java.util.ArrayList<>();
+
+        boolean isCancelled() { return cancelled; }
+
+        synchronized void attach(Socket s) throws java.io.IOException {
+            if (cancelled) {
+                try { s.close(); } catch (Exception ignored) { }
+                throw new java.io.InterruptedIOException("cancelled");
+            }
+            sockets.add(s);
+        }
+
+        synchronized void detach(Socket s) {
+            sockets.remove(s);
+        }
+
+        void cancel() {
+            java.util.List<Socket> toClose;
+            synchronized (this) {
+                cancelled = true;
+                toClose = new java.util.ArrayList<>(sockets);
+                sockets.clear();
+            }
+            for (Socket s : toClose) {
+                try { s.close(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
     /** Ответ: код, заголовки (в нижнем регистре), поток тела (для chunked — уже раскодирован). */
     static final class Resp implements AutoCloseable {
         int code;
         final Map<String, String> headers = new HashMap<>();
         InputStream body;
         Socket socket;
-        @Override public void close() { try { socket.close(); } catch (Exception ignored) { } }
+        CancelToken cancel;
+        @Override public void close() {
+            if (cancel != null && socket != null) cancel.detach(socket);
+            try { socket.close(); } catch (Exception ignored) { }
+        }
     }
 
     static final String PRIMARY = "https://www.gstatic.com/generate_204";
@@ -118,7 +154,7 @@ final class ViaVpn {
         }
     }
 
-    private static Map<String, String> readHeadersAndDrain(InputStream in) throws Exception {
+    static Map<String, String> readHeadersAndDrain(InputStream in) throws Exception {
         Map<String, String> hdr = new HashMap<>();
         while (true) {
             String l = readLine(in);
@@ -268,8 +304,14 @@ final class ViaVpn {
     }
 
     static SSLSocket connect(String host, int port, int timeoutMs) throws Exception {
+        return connect(host, port, timeoutMs, null);
+    }
+
+    static SSLSocket connect(String host, int port, int timeoutMs, CancelToken cancel) throws Exception {
         Socket s = new Socket();
+        SSLSocket ssl = null;
         try {
+            if (cancel != null) cancel.attach(s);
             s.setTcpNoDelay(true);
             s.setSendBufferSize(512 * 1024);
             s.setReceiveBufferSize(512 * 1024);
@@ -287,15 +329,25 @@ final class ViaVpn {
                 throw new ProxyStatusException(code);
             }
             while (true) { String l = readLine(s.getInputStream()); if (l == null || l.isEmpty()) break; }
-            SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(s, host, port, true);
+            ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(s, host, port, true);
+            if (cancel != null) {
+                cancel.detach(s);
+                cancel.attach(ssl);
+            }
             ssl.setSoTimeout(timeoutMs);
             ssl.startHandshake();
             if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.getSession())) {
+                if (cancel != null) cancel.detach(ssl);
                 ssl.close();
                 throw new SecurityException("сертификат не для " + host);
             }
             return ssl;
         } catch (Exception e) {
+            if (cancel != null) {
+                cancel.detach(s);
+                if (ssl != null) cancel.detach(ssl);
+            }
+            try { if (ssl != null) ssl.close(); } catch (Exception ignored) { }
             try { s.close(); } catch (Exception ignored) { }
             throw e;
         }
@@ -303,9 +355,13 @@ final class ViaVpn {
 
     /** GET/POST (тело — bodyLen байт из writer). Возвращает ответ с открытым потоком тела. */
     static Resp request(String method, String url, Map<String, String> hdr, long bodyLen, BodyWriter writer, int timeoutMs) throws Exception {
+        return request(method, url, hdr, bodyLen, writer, timeoutMs, null);
+    }
+
+    static Resp request(String method, String url, Map<String, String> hdr, long bodyLen, BodyWriter writer, int timeoutMs, CancelToken cancel) throws Exception {
         URL u = new URL(url);
         int port = u.getPort() > 0 ? u.getPort() : 443;
-        SSLSocket s = connect(u.getHost(), port, timeoutMs);
+        SSLSocket s = connect(u.getHost(), port, timeoutMs, cancel);
         try {
             String path = u.getFile().isEmpty() ? "/" : u.getFile();
             StringBuilder r = new StringBuilder(method).append(' ').append(path).append(" HTTP/1.1\r\nHost: ").append(u.getHost())
@@ -328,8 +384,13 @@ final class ViaVpn {
             InputStream in = new BufferedInputStream(s.getInputStream(), 65536);
             Resp resp = new Resp();
             resp.socket = s;
+            resp.cancel = cancel;
             String st = readLine(in);
-            if (st == null) { s.close(); throw new IllegalStateException("пустой ответ"); }
+            if (st == null) {
+                if (cancel != null) cancel.detach(s);
+                s.close();
+                throw new IllegalStateException("пустой ответ");
+            }
             String[] parts = st.split(" ");
             resp.code = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
             while (true) {
@@ -341,6 +402,7 @@ final class ViaVpn {
             resp.body = "chunked".equalsIgnoreCase(resp.headers.get("transfer-encoding")) ? new Chunked(in) : in;
             return resp;
         } catch (Exception e) {
+            if (cancel != null) cancel.detach(s);
             try { s.close(); } catch (Exception ignored) { }
             throw e;
         }
@@ -361,7 +423,7 @@ final class ViaVpn {
         return out.toString("UTF-8");
     }
 
-    private static String readLine(InputStream in) throws Exception {
+    static String readLine(InputStream in) throws Exception {
         StringBuilder sb = new StringBuilder();
         int c;
         while ((c = in.read()) != -1) {

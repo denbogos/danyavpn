@@ -50,8 +50,8 @@ public static class ThemeResources
                 EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Hex("#0D1420"), 0.0),
-                    new(Hex("#090D14"), 0.48),
+                    new(Hex("#0F382F"), 0.0),
+                    new(Hex("#080F13"), 0.48),
                     new(Hex("#07100E"), 1.0),
                 }
             };
@@ -61,8 +61,8 @@ public static class ThemeResources
                 EndPoint = new RelativePoint(0.85, 1.0, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Alpha("#1C2430", 0.84), 0.0),
-                    new(Alpha("#121821", 0.88), 1.0),
+                    new(Alpha("#1C3034", 0.88), 0.0),
+                    new(Alpha("#10191F", 0.95), 1.0),
                 }
             };
             res["PanelSheenBrush"] = new LinearGradientBrush
@@ -183,9 +183,9 @@ public static class ThemeResources
                 RadiusY = new RelativeScalar(0.85, RelativeUnit.Relative),
                 GradientStops = new GradientStops
                 {
-                    new(Hex("#44CCA0"), 0.0),
-                    new(Hex("#1FA87B"), 0.52),
-                    new(Hex("#127856"), 1.0),
+                    new(Hex("#CDFFF1"), 0.0),
+                    new(Hex("#60EFC4"), 0.39),
+                    new(Hex("#109F77"), 1.0),
                 }
             };
             res["PwOnBorderBrush"] = Solid(Alpha("#44CCA0", 0.24));

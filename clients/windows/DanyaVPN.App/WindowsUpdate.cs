@@ -208,7 +208,11 @@ internal static class WindowsUpdate
             if (Path.Exists(p) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException();
         return path;
     }
-    internal static Plan Verify(string root, byte[] raw)
+    internal static Plan Verify(string root, byte[] raw) =>
+        CheckManifest(root, raw) ?? throw new InvalidDataException("Старая версия");
+
+    // Only a signed, non-replayed manifest can report an older channel.
+    internal static Plan? CheckManifest(string root, byte[] raw)
     {
         if (string.IsNullOrEmpty(Key)) throw new InvalidOperationException("Личный канал обновлений отключён.");
         var e = JsonSerializer.Deserialize<Envelope>(raw) ?? throw new InvalidDataException();
@@ -220,8 +224,9 @@ internal static class WindowsUpdate
         var version = Version.Parse(r.Version);
         var current = Version.Parse(FileVersionInfo.GetVersionInfo(Path.Combine(root,"DanyaVPN.exe")).ProductVersion!.Split('+')[0]);
         var receipt = Path.Combine(root,".ota-serial");
-        if (version < current || r.Serial < 1 || (File.Exists(receipt) && r.Serial < long.Parse(File.ReadAllText(receipt))))
-            throw new InvalidDataException("Старая версия");
+        if (r.Serial < 1 || (File.Exists(receipt) && r.Serial < long.Parse(File.ReadAllText(receipt))))
+            throw new InvalidDataException("Устаревший номер выпуска");
+        if (version < current) return null;
         var app = File.Exists(Path.Combine(root,"coreclr.dll")) ? r.Portable : r.Normal;
         foreach (var req in AppFiles)
             if (!app.ContainsKey(req)) throw new InvalidDataException();
@@ -246,12 +251,12 @@ internal static class WindowsUpdate
         return new(raw,r,changes);
     }
 
-    internal static async Task<Plan> Check()
+    internal static async Task<Plan?> Check()
     {
         using var client = Client();
         client.MaxResponseContentBufferSize = 262144;
         byte[] raw = await client.GetByteArrayAsync("version.json").ConfigureAwait(false);
-        return Verify(AppSettings.Dir,raw);
+        return CheckManifest(AppSettings.Dir,raw);
     }
 
     internal static async Task<string> Stage(Plan plan, IProgress<string> progress)

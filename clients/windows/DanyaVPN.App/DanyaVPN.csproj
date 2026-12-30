@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DanyaVPN</AssemblyName>
     <RootNamespace>DanyaVPN</RootNamespace>
-    <Version>2.5.2</Version>
+    <Version>3.0.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
@@ -50,6 +50,7 @@
   <!-- Встроенные ресурсы интерфейса Avalonia (иконка приложения и шрифты Manrope) -->
   <ItemGroup>
     <AvaloniaResource Include="app.ico" />
+    <AvaloniaResource Include="Assets\Atlas.png" />
     <AvaloniaResource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
 

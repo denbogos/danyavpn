@@ -54,6 +54,7 @@ public sealed class AppSettings
     public string Mode { get; set; } = "noru";
     /// <summary>auto | light | dark</summary>
     public string Theme { get; set; } = "auto";
+    public bool OrbitMotion { get; set; } = true;
     /// <summary>Был ли VPN включён при выходе — для автозапуска.</summary>
     public bool WasConnected { get; set; }
     public bool AutoUpdates { get; set; } = true;
