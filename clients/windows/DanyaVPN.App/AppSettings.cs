@@ -42,6 +42,14 @@ public sealed class AppSettings
     /// <summary>Выбранный сервер: ссылка (свой или из подписки) либо AutoSelectKey.</summary>
     public const string AutoSelectKey = "auto";
     public string Selected { get; set; } = "";
+    public string BackupKey { get; set; } = "";
+    public static string ProfileKey(string link) => Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(link)));
+    public Server? BackupProfile()
+    {
+        if (IsAuto || string.IsNullOrEmpty(BackupKey) || !Servers.Any(x=>x.Link==Selected)) return null;
+        return Servers.FirstOrDefault(x=>x.Link!=Selected && ProfileKey(x.Link)==BackupKey);
+    }
     public bool IsAuto => string.Equals(Selected, AutoSelectKey, StringComparison.OrdinalIgnoreCase);
     public List<string> GroupOrder { get; set; } = [];
     public bool OwnCollapsed { get; set; }

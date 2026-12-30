@@ -594,6 +594,14 @@
                 </Button>
               </StackPanel>
             </Border>
+            <Border CornerRadius="16" Background="{DynamicResource HoverBrush}" Padding="15" Margin="0,12,0,0">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Резервный сервер" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/>
+                <ComboBox Name="BackupPicker" HorizontalAlignment="Stretch" MinHeight="38"
+                          AutomationProperties.Name="Резервный сервер" SelectionChanged="OnBackupPicked"/>
+                <TextBlock Name="BackupHint" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
+              </StackPanel>
+            </Border>
 </StackPanel><StackPanel Name="SystemPage" IsVisible="False">
 <TextBlock Text="Система и файлы" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,16"/>
             <Border CornerRadius="14" Background="{DynamicResource HoverBrush}"

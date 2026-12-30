@@ -18,7 +18,25 @@ public static class Probe
     const int BasePort = 20100;
 
     /// <summary>Пинг серверов: ссылка → мс (-1 — нет связи).</summary>
+    // All probe clients use the same local ports. Never start overlapping instances.
+    static readonly SemaphoreSlim ProbeGate = new(1,1);
+    internal static async Task<bool> Reachable(string link,CancellationToken ct)
+    {
+        if (!await ProbeGate.WaitAsync(0,ct)) return false;
+        try {
+            var result=await Measure([link],ct,null,true);
+            return result.GetValueOrDefault(link,-1)>0;
+        } finally { ProbeGate.Release(); }
+    }
+
     public static async Task<Dictionary<string, long>> PingAll(IList<string> rawLinks, CancellationToken ct = default, Action<int>? progress = null)
+    {
+        await ProbeGate.WaitAsync(ct);
+        try { return await Measure(rawLinks,ct,progress,false); }
+        finally { ProbeGate.Release(); }
+    }
+
+    static async Task<Dictionary<string,long>> Measure(IList<string> rawLinks,CancellationToken ct,Action<int>? progress,bool verify)
     {
         var res = new Dictionary<string, long>();
         var links = new List<Link>();
@@ -54,14 +72,14 @@ public static class Probe
                 {
                     // Конфиг целиком не принят (какая-то ссылка «ломает» ядро) — проверяем по одному
                     if (part.Count == 1) { res[partRaw[0]] = -1; progress?.Invoke(res.Count); }
-                    else foreach (var raw in partRaw) { ct.ThrowIfCancellationRequested(); res[raw] = (await PingAll([raw], ct)).GetValueOrDefault(raw, -1); progress?.Invoke(res.Count); }
+                    else foreach (var raw in partRaw) { ct.ThrowIfCancellationRequested(); res[raw] = (await Measure([raw],ct,null,verify)).GetValueOrDefault(raw, -1); progress?.Invoke(res.Count); }
                     continue;
                 }
                 using var sem = new SemaphoreSlim(6);
                 var tasks = part.Select(async (_, i) =>
                 {
                     await sem.WaitAsync(ct);
-                    try { var ms = await Latency(BasePort + i, ct); lock (res) { res[partRaw[i]] = ms; progress?.Invoke(res.Count); } }
+                    try { var ms = verify ? (await LinkHealth(BasePort + i,ct)).Ms : await Latency(BasePort + i, ct); lock (res) { res[partRaw[i]] = ms; progress?.Invoke(res.Count); } }
                     finally { sem.Release(); }
                 }).ToList();
                 await Task.WhenAll(tasks);

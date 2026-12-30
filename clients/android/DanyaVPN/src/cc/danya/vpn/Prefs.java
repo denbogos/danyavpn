@@ -378,6 +378,27 @@ final class Prefs {
     void mode(String v) { sp.edit().putString("mode", v).apply(); }
 
     /** Kill Switch: удерживать TUN при сбое ядра, чтобы трафик не ушёл напрямую (по умолчанию включён). */
+    String backupKey() { return sp.getString("backupKey", ""); }
+    static String profileKey(String link) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(link.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return android.util.Base64.encodeToString(digest,android.util.Base64.NO_WRAP);
+        } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+    void backupKey(String key) { sp.edit().putString("backupKey",key).commit(); }
+    Server backupProfile() {
+        String key=backupKey();
+        if (key.isEmpty() || isAuto() || subSelected()) return null;
+        String primary=link();
+        Server candidate=null;
+        boolean personal=false;
+        for (Server s:servers()) {
+            if(s.link.equals(primary)) personal=true;
+            else if(key.equals(profileKey(s.link))) candidate=s;
+        }
+        return personal ? candidate : null;
+    }
+
     boolean killSwitch() { return sp.getBoolean("killSwitch", true); }
     void killSwitch(boolean v) { sp.edit().putBoolean("killSwitch", v).apply(); }
 

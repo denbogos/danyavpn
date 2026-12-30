@@ -47,6 +47,22 @@ public final class DanyaVpnService extends VpnService {
     static volatile String serverHost = "";
     /** Ссылка сервера, к которому реально подключены (выбранный может отличаться). */
     static volatile String serverLink = "";
+    static volatile boolean onBackup;
+    private final FailoverPolicy policy=new FailoverPolicy();
+    private volatile String standbyLink="", primaryLink="";
+    private boolean testingRoute;
+    private void resetPlan() {
+        standbyLink=primaryLink="";
+        onBackup=false;
+        policy.reset();
+    }
+    static void backupChanged() {
+        DanyaVpnService s=activeService;
+        if(s==null)return;
+        boolean returnHome=onBackup;
+        s.resetPlan();
+        if(returnHome && s.wanted)s.requestStart(true);
+    }
     static volatile boolean autoConnected = false;
     static volatile java.util.List<String> activeAutoNames = java.util.Collections.emptyList();
     static volatile java.util.List<String> activeAutoLinks = java.util.Collections.emptyList();
@@ -155,7 +171,7 @@ public final class DanyaVpnService extends VpnService {
                 checkedAt = System.currentTimeMillis();
                 healthDetail = result.detail;
                 health = result.ms > 0 ? Health.OK : Health.FAILED;
-                if (result.ms > 0) service.watchFails = 0;
+                if (result.ms > 0) service.policy.healthy();
                 service.publishState();
             } finally {
                 done.countDown();
@@ -294,7 +310,7 @@ public final class DanyaVpnService extends VpnService {
             requestStart(true);
             return START_STICKY;
         }
-        if (!wanted || "cc.danya.vpn.RESTART".equals(action)) requestStart(false);
+        if (!wanted || "cc.danya.vpn.RESTART".equals(action)) { resetPlan(); requestStart(false); }
         return START_STICKY;
     }
 
@@ -343,8 +359,11 @@ public final class DanyaVpnService extends VpnService {
 
     private void requestStart(boolean reconfigure) {
         wanted = true;
+        Prefs prefs=new Prefs(this);
+        Prefs.Server standby=prefs.backupProfile();
+        if(policy.backup && (standby==null || !standby.link.equals(standbyLink) || !prefs.link().equals(primaryLink))) resetPlan();
         int token = invalidateSession(reconfigure);
-        String msg = reconfigure ? "Применяем настройки…" : "Подключаюсь…";
+        String msg = policy.backup ? "Подключаем резерв…" : reconfigure ? "Применяем настройки…" : "Подключаюсь…";
         set(State.CONNECTING, msg);
         showNotification(msg);
         watchNetwork();
@@ -364,7 +383,10 @@ public final class DanyaVpnService extends VpnService {
             java.util.List<XrayConfig.Link> links;
             java.util.List<String> autoNames = new java.util.ArrayList<>();
             java.util.List<String> autoLinks = new java.util.ArrayList<>();
-            if (p.isAuto()) {
+            Prefs.Server standby=standbyLink.isEmpty()?null:p.backupProfile();
+            if (standby!=null && standby.link.equals(standbyLink) && primaryLink.equals(p.link())) {
+                links=java.util.Collections.singletonList(XrayConfig.Link.parse(standby.link));
+            } else if (p.isAuto()) {
                 links = new java.util.ArrayList<>();
                 for (Prefs.Server srv : p.autoTopCandidates(3)) {
                     try {
@@ -381,7 +403,7 @@ public final class DanyaVpnService extends VpnService {
             final java.util.List<String> fAutoNames = java.util.Collections.unmodifiableList(autoNames);
             final java.util.List<String> fAutoLinks = java.util.Collections.unmodifiableList(autoLinks);
             XrayConfig.Link link = links.get(0);
-            String profileName = p.selectedName();
+            String profileName = link.raw.equals(standbyLink) && standby!=null ? standby.name : p.selectedName();
             File assets = prepareGeoFiles();
             if (token != generation) return;
 
@@ -460,6 +482,11 @@ public final class DanyaVpnService extends VpnService {
             Log.e(TAG, "start failed", e);
             main.post(() -> {
                 if (token == generation) {
+                    if(policy.backup && wanted){
+                        resetPlan();
+                        requestStart(true);
+                        return;
+                    }
                     if (keepTun) holdErrorState(errMsg);
                     else requestStop(State.ERROR, errMsg);
                 }
@@ -476,6 +503,7 @@ public final class DanyaVpnService extends VpnService {
             }
             return;
         }
+        onBackup=policy.backup && link.raw.equals(standbyLink);
         serverHost = name;
         autoConnected = isAutoMany;
         activeAutoNames = autoNames;
@@ -495,9 +523,8 @@ public final class DanyaVpnService extends VpnService {
         set(State.ON, "");
         p.wasOn(true);
         main.postDelayed(updateCheck, 60_000);
-        showNotification("Включён · " + serverHost + " · " + Prefs.modeTitle(p.mode()));
+        showNotification((onBackup?"Резерв · ":"Включён · ") + serverHost + " · " + Prefs.modeTitle(p.mode()));
         ping(link, token);
-        watchFails = 0;
         checkHealth(false);
         if (getSystemService(android.os.PowerManager.class).isInteractive()) {
             main.postDelayed(watchdog, WATCH_MS);
@@ -527,16 +554,74 @@ public final class DanyaVpnService extends VpnService {
     // ---- Сторож: канал до сервера иногда «зависает» (прямые сайты при этом работают). ----
     // Экономия батареи: при выключенном экране сторож ничего не отправляет в сеть, только «спит».
     // Включили экран — сразу одна проверка (см. screenOn).
-    private static final long WATCH_MS = 90 * 1000, MIN_RESTART_GAP_MS = 5 * 60 * 1000;
-    private int watchFails;
-    private long lastAutoRestart;
+    private static final long WATCH_MS = 90000;
+    private boolean mayProbeRoute() {
+        android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
+        return pm.isInteractive() && !pm.isPowerSaveMode() && !Probe.speeding && !networkChanging && underlyingNetwork!=null;
+    }
+
+    private void recoverOrSample(boolean ok,CoreClient session,int token) {
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(ok) policy.healthy();
+        if(!wanted || networkChanging || underlyingNetwork==null || testingRoute || Probe.speeding)return;
+        android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
+        if(!pm.isInteractive())return;
+        if(!ok && !policy.failed(now)){
+            if(policy.failures==1 && !pm.isPowerSaveMode()){
+                main.removeCallbacks(watchdog);
+                main.postDelayed(watchdog,15000);
+            }
+            return;
+        }
+        if(ok && (!policy.backup || now<policy.nextSample))return;
+        Prefs p=new Prefs(this);
+        Prefs.Server standby=p.backupProfile();
+        if(!ok && (!policy.retried || standby==null || !mayProbeRoute())){
+            if(restartAfterFailure("повторная проверка не прошла"))policy.restarted(now);
+            return;
+        }
+        if(standby==null || !mayProbeRoute())return;
+        final boolean returning=policy.backup;
+        final String primary=p.link(), backup=standby.link;
+        if(!serverLink.equals(returning?backup:primary))return;
+        testingRoute=true;
+        probes.execute(()->{
+            boolean passed=false;
+            try {
+                if(isCurrentProbe(session,token) && mayProbeRoute())
+                    passed=Probe.reachable(this,returning?primary:backup);
+            } catch(RuntimeException ignored){}
+            final boolean reachable=passed;
+            main.post(()->{
+                testingRoute=false;
+                if(!wanted || !isCurrentProbe(session,token) || !mayProbeRoute() || returning!=policy.backup)return;
+                Prefs current=new Prefs(this);
+                Prefs.Server selected=current.backupProfile();
+                if(selected==null || !selected.link.equals(backup) || !current.link().equals(primary))return;
+                long at=android.os.SystemClock.elapsedRealtime();
+                if(returning){
+                    if(!policy.sample(reachable,at))return;
+                }else {
+                    if(health!=Health.FAILED || !policy.retried)return;
+                    if(!reachable){
+                        if(restartAfterFailure("резерв недоступен"))policy.restarted(at);
+                        return;
+                    }
+                }
+                primaryLink=returning?"":primary;
+                standbyLink=returning?"":backup;
+                policy.switched(!returning,at);
+                requestStart(true);
+            });
+        });
+    }
     private final Runnable watchdog = new Runnable() {
         @Override public void run() {
             if (state != State.ON) return;
             if (!getSystemService(android.os.PowerManager.class).isInteractive()) return;
             flushTraffic(DanyaVpnService.this);
             if (!Probe.speeding) checkHealth(true);
-            main.postDelayed(this, WATCH_MS);
+            main.postDelayed(this, getSystemService(android.os.PowerManager.class).isPowerSaveMode()?180000:WATCH_MS);
         }
     };
 
@@ -582,17 +667,13 @@ public final class DanyaVpnService extends VpnService {
                 healthDetail = result.detail;
                 health = result.ms > 0 ? Health.OK : Health.FAILED;
                 publishState();
-                if (result.ms > 0) watchFails = 0;
-                else if (periodic && ++watchFails >= 2
-                        && android.os.SystemClock.elapsedRealtime() - lastAutoRestart > MIN_RESTART_GAP_MS
-                        && restartAfterFailure("канал не отвечал")) {
-                    lastAutoRestart = android.os.SystemClock.elapsedRealtime();
-                }
+                recoverOrSample(result.ms>0,session,token);
             });
         });
     }
 
     private void markNetworkChanging(boolean available) {
+        policy.networkChanged();
         if (state != State.ON) return;
         networkChanging = true;
         if (!available) {
@@ -796,7 +877,7 @@ public final class DanyaVpnService extends VpnService {
                 if (result.ms > 0) {
                     networkChanging = false;
                     reconfiguring = false;
-                    watchFails = 0;
+                    policy.healthy();
                     checkMs = result.ms;
                     checkedAt = System.currentTimeMillis();
                     healthDetail = result.detail;
@@ -886,6 +967,7 @@ public final class DanyaVpnService extends VpnService {
     }
 
     private void requestStop(State next, String reason) {
+        resetPlan();
         wanted = false;
         int token = invalidateSession();
         unwatchNetwork();

@@ -681,7 +681,7 @@ public sealed class TrayApp : IDisposable
         }
         else
         {
-            if (!Settings.IsAuto && Settings.Current()?.Link == link) return;
+            if (!Vpn.OnBackup && !Settings.IsAuto && Settings.Current()?.Link == link) return;
             Settings.Selected = link;
         }
         Settings.Save();
@@ -769,7 +769,7 @@ public sealed class TrayApp : IDisposable
         _speedCancel = run;
         _speedSession = Vpn.Since;
         var previous = (_down, _up, _speedAt, _speedLine);
-        _speeding = true; _phase = 1; _down = _up = -1; _speedLine = _speedAt = "";
+        Vpn.MeasuringSpeed = _speeding = true; _phase = 1; _down = _up = -1; _speedLine = _speedAt = "";
         SetLine("", "");
         try
         {
@@ -789,7 +789,7 @@ public sealed class TrayApp : IDisposable
         {
             bool same = Vpn.State == VpnState.On && Vpn.Since == _speedSession;
             if (same && run.IsCancellationRequested) (_down, _up, _speedAt, _speedLine) = previous;
-            _speedCancel = null; _speeding = false; _phase = 0;
+            _speedCancel = null; Vpn.MeasuringSpeed = _speeding = false; _phase = 0;
             if (_checkAfter && same) Check();
             _checkAfter = false;
             PushUi();
@@ -878,7 +878,7 @@ public sealed class TrayApp : IDisposable
 
     UiGroup Group(string id, string title, string subline, bool isSub, List<Server> list, long updated)
     {
-        var cur = Settings.Current();
+        var cur = Vpn.OnBackup ? Settings.Servers.FirstOrDefault(x=>x.Link==Vpn.ConnectedLink) : Settings.Current();
         var col = Settings.Collapsed(id);
         var selHere = cur is not null && list.Contains(cur);
         var (pingInfo, pingMore) = PingSummary(list);
@@ -950,7 +950,7 @@ public sealed class TrayApp : IDisposable
                 groups.Add(Group(sb.Id, title, line, true, sb.Servers, sb.Updated));
             }
         }
-        var cur = Settings.Current();
+        var cur = Vpn.OnBackup ? Settings.Servers.FirstOrDefault(x=>x.Link==Vpn.ConnectedLink) : Settings.Current();
         UiCurrentServer? current = null;
         if (cur is not null)
         {

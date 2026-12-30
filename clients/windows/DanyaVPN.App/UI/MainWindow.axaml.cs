@@ -858,7 +858,7 @@ public partial class MainWindow : Window
         var previousStatus = StatusText.Text;
         StatusText.Text = s.State switch
         {
-            "On" => s.Health.State=="Ok" ? "VPN подключён" : string.IsNullOrEmpty(s.Health.Title) ? "Проверяю связь…" : s.Health.Title,
+            "On" => s.Health.State=="Ok" ? (_app.Vpn.OnBackup?"Резерв подключён":"VPN подключён") : string.IsNullOrEmpty(s.Health.Title) ? "Проверяю связь…" : s.Health.Title,
             "Connecting" => "Подключаемся…",
             "Error" => "Не подключено",
             _ => "Отключено",
@@ -945,6 +945,7 @@ public partial class MainWindow : Window
         // Диалоги
         SetToggle(TgIpv6, TgIpv6Knob, s.BlockIpv6);
         SetToggle(TgKs, TgKsKnob, s.KillSwitch);
+        RenderBackup();
         SetToggle(TgAuto, TgAutoKnob, s.Autostart);
         SetToggle(TgUpdates, TgUpdatesKnob, s.Updates.Auto);
 
@@ -2265,6 +2266,46 @@ public partial class MainWindow : Window
     }
 
     void OnBlockIpv6Click(object? s, RoutedEventArgs e) => _app.Command("blockIpv6");
+    bool _loadingBackup;
+    string[] _backupKeys=[];
+    string[] _backupNames=[];
+    void RenderBackup()
+    {
+        var settings=_app.Settings;
+        bool own=!settings.IsAuto && settings.Servers.Any(x=>x.Link==settings.Selected);
+        var choices=settings.Servers.Where(x=>own && x.Link!=settings.Selected).ToArray();
+        string[] names=["Выключен",..choices.Select(x=>x.Name)];
+        string[] keys=["",..choices.Select(x=>AppSettings.ProfileKey(x.Link))];
+        int selected=Array.IndexOf(keys,settings.BackupKey);
+        if(selected<0 && !string.IsNullOrEmpty(settings.BackupKey)){
+            selected=keys.Length;
+            names=[..names,"Недоступен для этого профиля"];
+            keys=[..keys,settings.BackupKey];
+        }
+        _loadingBackup=true;
+        try {
+            if(!_backupKeys.SequenceEqual(keys) || !_backupNames.SequenceEqual(names)){
+                _backupKeys=keys;_backupNames=names;
+                BackupPicker.ItemsSource=names;
+            }
+            BackupPicker.SelectedIndex=Math.Max(0,selected);
+            BackupPicker.IsEnabled=keys.Length>1;
+            BackupHint.Text=choices.Length==0
+                ?"Нужны два личных профиля. Выберите один из них основным. Подписки исключены."
+                :"Если переподключение не поможет, проверим резерв. Вернёмся после трёх успешных проверок основного сервера.";
+        } finally { _loadingBackup=false; }
+    }
+
+    void OnBackupPicked(object? sender, SelectionChangedEventArgs e)
+    {
+        if(_loadingBackup || sender is not ComboBox picker || picker.SelectedIndex<0 || picker.SelectedIndex>=_backupKeys.Length)return;
+        var key=_backupKeys[picker.SelectedIndex];
+        if(_app.Settings.BackupKey==key)return;
+        _app.Settings.BackupKey=key;
+        _app.Settings.Save();
+        _app.Vpn.BackupChanged();
+    }
+
     void OnKillSwitchClick(object? s, RoutedEventArgs e) => _app.Command("killSwitch");
     void OnAutostartClick(object? s, RoutedEventArgs e) => _app.Command("autostart");
     void OnAutoUpdatesClick(object? s, RoutedEventArgs e) => _app.Command("autoUpdates");
