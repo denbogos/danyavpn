@@ -51,9 +51,6 @@ public final class DanyaVpnService extends VpnService {
     private void resetPlan() {
         policy.reset();
     }
-    static volatile boolean autoConnected = false;
-    static volatile java.util.List<String> activeAutoNames = java.util.Collections.emptyList();
-    static volatile java.util.List<String> activeAutoLinks = java.util.Collections.emptyList();
     private static long rx0, tx0;
     private static long carrySessionRx, carrySessionTx;
     private static volatile long loopbackRxExcess, loopbackTxExcess;
@@ -205,6 +202,7 @@ public final class DanyaVpnService extends VpnService {
     }
 
     static void stop(Context c) {
+        new Prefs(c).wasOn(false);
         c.startService(new Intent(c, DanyaVpnService.class).setAction(ACTION_STOP));
     }
 
@@ -346,9 +344,6 @@ public final class DanyaVpnService extends VpnService {
         since = 0;
         loopbackRxExcess = 0;
         loopbackTxExcess = 0;
-        autoConnected = false;
-        activeAutoNames = java.util.Collections.emptyList();
-        activeAutoLinks = java.util.Collections.emptyList();
         CoreClient current = core;
         if (current != null) current.cancelStart();
         return token;
@@ -383,25 +378,9 @@ public final class DanyaVpnService extends VpnService {
         try {
             if (p.link().isEmpty()) throw new IllegalStateException("Нет сервера: скопируйте ссылку и нажмите «+ Добавить сервер»");
             java.util.List<XrayConfig.Link> links;
-            java.util.List<String> autoNames = new java.util.ArrayList<>();
-            java.util.List<String> autoLinks = new java.util.ArrayList<>();
-            if (p.isAuto()) {
-                links = new java.util.ArrayList<>();
-                for (Prefs.Server srv : p.autoTopCandidates(3)) {
-                    try {
-                        links.add(XrayConfig.Link.parse(srv.link));
-                        autoNames.add(srv.name);
-                        autoLinks.add(srv.link);
-                    } catch (Exception ignored) { }
-                }
-            } else {
                 links = p.links();
-            }
-            if (links.isEmpty() && BuildConfig.IS_PERSONAL && p.link().isEmpty()) throw new IllegalStateException("Выберите сервер вручную");
+            if (links.isEmpty() && p.link().isEmpty()) throw new IllegalStateException("Выберите сервер вручную");
             if (links.isEmpty()) throw new IllegalStateException("Ссылка сервера испорчена — добавьте сервер заново");
-            final boolean isAutoMany = p.isAuto() && links.size() > 1;
-            final java.util.List<String> fAutoNames = java.util.Collections.unmodifiableList(autoNames);
-            final java.util.List<String> fAutoLinks = java.util.Collections.unmodifiableList(autoLinks);
             XrayConfig.Link link = links.get(0);
             String profileName = p.selectedName();
             File assets = prepareGeoFiles();
@@ -468,7 +447,7 @@ public final class DanyaVpnService extends VpnService {
             if (oldTun != null && oldTun != newTun) {
                 try { oldTun.close(); } catch (Exception ignored) { }
             }
-            main.post(() -> connected(token, next, link, profileName, p, isAutoMany, fAutoNames, fAutoLinks));
+            main.post(() -> connected(token, next, link, profileName, p));
         } catch (Throwable e) {
             if (newTun != null && newTun != oldTun) {
                 try { newTun.close(); } catch (Exception ignored) { }
@@ -489,8 +468,7 @@ public final class DanyaVpnService extends VpnService {
         }
     }
 
-    private void connected(int token, CoreClient next, XrayConfig.Link link, String name, Prefs p,
-                           boolean isAutoMany, java.util.List<String> autoNames, java.util.List<String> autoLinks) {
+    private void connected(int token, CoreClient next, XrayConfig.Link link, String name, Prefs p) {
         if (token != generation) return;
         if (!next.alive()) {
             if (!restartAfterFailure("ядро остановилось при запуске")) {
@@ -499,10 +477,7 @@ public final class DanyaVpnService extends VpnService {
             return;
         }
         serverHost = name;
-        autoConnected = isAutoMany;
-        activeAutoNames = autoNames;
-        activeAutoLinks = autoLinks;
-        serverLink = isAutoMany ? Prefs.AUTO_LINK : link.raw;
+        serverLink = link.raw;
         liveCore = next;
         activeService = this;
         int uid = Process.myUid();
@@ -516,6 +491,7 @@ public final class DanyaVpnService extends VpnService {
         if (userSessionSince <= 0) userSessionSince = now;
         set(State.ON, "");
         p.wasOn(true);
+        AutoStart.markConnected(this);
         main.postDelayed(updateCheck, 60_000);
         showNotification("Включён · " + serverHost + " · " + Prefs.modeTitle(p.mode()));
         ping(link, token);
@@ -934,6 +910,7 @@ public final class DanyaVpnService extends VpnService {
     }
 
     @Override public void onRevoke() {
+        new Prefs(this).wasOn(false);
         main.post(() -> {
             if (!destroyed) requestStop(State.OFF, "");
         });

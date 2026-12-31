@@ -66,9 +66,7 @@ final class Prefs {
             for (Server s : list) a.put(new org.json.JSONObject().put("name", s.name).put("link", s.link));
         } catch (Exception ignored) { }
         int sel = selected();
-        if (BuildConfig.IS_PERSONAL) {
-            if (sel >= list.size()) sel = -1;
-        } else sel = Math.max(0, Math.min(sel, list.size() - 1));
+        if (sel >= list.size()) sel = -1;
         sp.edit().putString("servers", a.toString()).putInt("sel", sel).commit();
     }
 
@@ -114,59 +112,10 @@ final class Prefs {
         sp.edit().putString("subs", a.toString()).commit();
     }
 
-    // ---- Выбранный сервер: свой (по номеру), из подписки (по ссылке) или автовыбор Топ-3 ----
-    static final String AUTO_LINK = "auto";
-
     java.util.List<Server> allServers() {
         java.util.List<Server> r = new java.util.ArrayList<>(servers());
         for (Sub s : subs()) r.addAll(s.servers);
         return r;
-    }
-
-    boolean isAuto() {
-        return !BuildConfig.IS_PERSONAL && AUTO_LINK.equals(sp.getString("selLink", "")) && !allServers().isEmpty();
-    }
-
-    void selectAuto() { if(BuildConfig.IS_PERSONAL)return; sp.edit().putString("selLink", AUTO_LINK).commit(); }
-
-    /** Топ-N уникальных валидных серверов: с положительным пингом по возрастанию → без замера → с ошибкой. */
-    java.util.List<Server> autoTopCandidates(int max) {
-        java.util.List<Server> out = new java.util.ArrayList<>();
-        if (max <= 0) return out;
-        java.util.Map<String, Long> pings = pings();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        class Cand {
-            final Server srv;
-            final int order;
-            final int tier;
-            final long ms;
-            Cand(Server srv, int order, int tier, long ms) {
-                this.srv = srv; this.order = order; this.tier = tier; this.ms = ms;
-            }
-        }
-        java.util.List<Cand> cands = new java.util.ArrayList<>();
-        int idx = 0;
-        for (Server s : allServers()) {
-            XrayConfig.Link parsed;
-            try { parsed = XrayConfig.Link.parse(s.link); }
-            catch (Exception ignored) { continue; }
-            if (!seen.add(key(parsed).toLowerCase(Locale.ROOT))) continue;
-            int tier = 1;
-            long ms = Long.MAX_VALUE;
-            Long p = pings.get(s.link);
-            if (p != null) {
-                if (p > 0) { tier = 0; ms = p; }
-                else { tier = 2; ms = Long.MAX_VALUE; }
-            }
-            cands.add(new Cand(s, idx++, tier, ms));
-        }
-        Collections.sort(cands, (a, b) -> {
-            if (a.tier != b.tier) return Integer.compare(a.tier, b.tier);
-            if (a.ms != b.ms) return Long.compare(a.ms, b.ms);
-            return Integer.compare(a.order, b.order);
-        });
-        for (int i = 0; i < cands.size() && i < max; i++) out.add(cands.get(i).srv);
-        return out;
     }
 
     /** Выбрать сервер из подписки. */
@@ -174,27 +123,17 @@ final class Prefs {
 
     private Server current() {
         String sl = sp.getString("selLink", "");
-        if (AUTO_LINK.equals(sl)) {
-            if (BuildConfig.IS_PERSONAL) return null;
-            java.util.List<Server> top = autoTopCandidates(1);
-            if (!top.isEmpty()) return top.get(0);
-        } else if (!sl.isEmpty()) {
+        if (!sl.isEmpty()) {
             for (Sub s : subs()) for (Server v : s.servers) if (v.link.equals(sl)) return v;
-            if (BuildConfig.IS_PERSONAL) return null;
+            return null;
         }
         java.util.List<Server> l = servers();
-        if (BuildConfig.IS_PERSONAL) {
             int index=selected();
             return index>=0 && index<l.size() ? l.get(index) : null;
-        }
-        if (!l.isEmpty()) return l.get(Math.max(0, Math.min(selected(), l.size() - 1)));
-        for (Sub s : subs()) if (!s.servers.isEmpty()) return s.servers.get(0);
-        return null;
     }
 
     /** Выбран ли сервер из подписки (а не свой). */
     boolean subSelected() {
-        if (isAuto()) return false;
         String sl = sp.getString("selLink", "");
         Server c = current();
         return c != null && !sl.isEmpty() && c.link.equals(sl);
@@ -204,10 +143,6 @@ final class Prefs {
     String link() { Server c = current(); return c == null ? "" : c.link; }
 
     String selectedName() {
-        if (isAuto()) {
-            java.util.List<Server> top = autoTopCandidates(1);
-            return top.isEmpty() ? "Авто (быстрейший)" : "Авто · " + top.get(0).name;
-        }
         Server c = current();
         return c == null ? "" : c.name;
     }
@@ -284,12 +219,6 @@ final class Prefs {
 
     java.util.List<XrayConfig.Link> links() {
         java.util.List<XrayConfig.Link> r = new java.util.ArrayList<>();
-        if (isAuto()) {
-            for (Server srv : autoTopCandidates(3)) {
-                try { r.add(XrayConfig.Link.parse(srv.link)); } catch (Exception ignored) { }
-            }
-            return r;
-        }
         String s = link();
         if (!s.isEmpty()) try { r.add(XrayConfig.Link.parse(s)); } catch (Exception ignored) { }
         return r;
@@ -349,7 +278,7 @@ final class Prefs {
 
     /** Пользователь оставил VPN включённым (для автозапуска после перезагрузки/обновления). */
     boolean wasOn() { return sp.getBoolean("wasOn", false); }
-    void wasOn(boolean v) { sp.edit().putBoolean("wasOn", v).apply(); }
+    void wasOn(boolean v) { sp.edit().putBoolean("wasOn", v).commit(); }
 
     long lastUpdateCheck() { return sp.getLong("updCheck", 0); }
     void lastUpdateCheck(long v) { sp.edit().putLong("updCheck", v).apply(); }

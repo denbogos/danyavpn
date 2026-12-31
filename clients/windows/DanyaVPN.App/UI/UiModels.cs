@@ -10,7 +10,6 @@ public sealed record UiState(
     string ServerLabel,
     UiCurrentServer? Current,
     bool PingingAll,
-    UiAutoState Auto,
     string Uptime,
     string Rx,
     string Tx,
@@ -31,10 +30,6 @@ public sealed record UiState(
     string Xray);
 
 public sealed record UiCurrentServer(string Flag, string Name, string Desc);
-
-public sealed record UiAutoState(bool Available, bool Selected, bool Connected, List<UiAutoCandidate> Top);
-
-public sealed record UiAutoCandidate(string Link, string Flag, string Name, long? Ms);
 
 public sealed record UiHealth(string Title, string State, string Detail, string At);
 

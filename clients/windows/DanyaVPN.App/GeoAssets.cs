@@ -23,6 +23,19 @@ internal static class GeoAssets
         throw new FileNotFoundException("Не найден комплект geoip.dat и geosite.dat.");
     }
 
+    public static string FileDate(string coreDirectory)
+    {
+        try {
+            var dir = Resolve(coreDirectory);
+            var ip = File.GetLastWriteTime(Path.Combine(dir,"geoip.dat"));
+            var site = File.GetLastWriteTime(Path.Combine(dir,"geosite.dat"));
+            if(ip.Year<2000 || site.Year<2000) return "Нет даты";
+            return "Файлы · " + (ip>site?ip:site).ToString("dd.MM.yyyy");
+        }
+        catch (IOException) { return "Нет файлов"; }
+        catch (UnauthorizedAccessException) { return "Нет доступа"; }
+    }
+
     public static string ActiveSource(string coreDirectory)
     {
         if (BuildConfig.IsPersonal) return "server";

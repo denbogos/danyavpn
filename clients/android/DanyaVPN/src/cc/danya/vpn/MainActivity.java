@@ -239,6 +239,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        AutoStart.restore(this,true);
         foreground=true;
         updateMotionPolicy();
         DanyaVpnService.listeners.add(refresh);
@@ -308,7 +309,7 @@ public final class MainActivity extends Activity {
 
     private String verificationSummary() {
         String name=prefs.selectedName();
-        long at=DanyaVpnService.lastVerified(prefs.isAuto()?Prefs.AUTO_LINK:prefs.link());
+        long at=DanyaVpnService.lastVerified(prefs.link());
         String stamp=at<=0 ? "Успешных проверок пока нет" :
             "Связь подтверждена · "+new SimpleDateFormat(android.text.format.DateUtils.isToday(at)?"HH:mm:ss":"dd.MM HH:mm",Locale.US).format(new Date(at));
         return (name.isEmpty()?"Профиль не выбран":name)+"\n"+stamp;
@@ -1303,15 +1304,11 @@ public final class MainActivity extends Activity {
         }
         status.setTextColor(on && DanyaVpnService.health == DanyaVpnService.Health.FAILED ? cErr : cText);
         renderTick();
-        // Выключено: инструкция и выбранный сервер — разными строками (при Авто — показываем Топ-3)
         subRow.setMinimumHeight(st == DanyaVpnService.State.ERROR ? dp(44) : 0);
         subRow.setClickable(st == DanyaVpnService.State.ERROR);
-        boolean showAutoSub = !on && !wait && st != DanyaVpnService.State.ERROR && prefs.isAuto();
         String name = prefs.selectedName();
         boolean showSel = !on && !wait && st != DanyaVpnService.State.ERROR && !prefs.link().isEmpty();
-        if (showAutoSub) {
-            sub2.setText(autoReserveSummary("Авто: "));
-        } else if (showSel) {
+        if (showSel) {
             String[] sf = splitFlag(name);
             String cleanName = displayServerName(!prefs.subSelected(), sf[1].isEmpty() ? name : sf[1]);
             boolean hasFlag = FlagView.parseIso(sf[0]) != null;
@@ -1319,7 +1316,7 @@ public final class MainActivity extends Activity {
         } else {
             sub2.setText("");
         }
-        sub2.setVisibility(showSel || showAutoSub ? View.VISIBLE : View.GONE);
+        sub2.setVisibility(showSel ? View.VISIBLE : View.GONE);
 
         // A2: 1-строчная сводка в покое, компактные плитки 38/62 по тапу с автоскрытием 6 с
         if (!on) {
@@ -1575,10 +1572,6 @@ public final class MainActivity extends Activity {
             sub.setTextColor(cMuted);
             long s = (System.currentTimeMillis() - DanyaVpnService.since) / 1000;
             String up = s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format(Locale.US, "%02d:%02d", s / 60, s % 60);
-            if (DanyaVpnService.autoConnected) {
-                subFlag.setVisibility(View.GONE);
-                sub.setText("Авто · Быстрейший · в сети " + up);
-            } else {
                 String srv = DanyaVpnService.serverHost;
                 if (srv != null && !srv.isEmpty()) {
                     String[] f = splitFlag(srv);
@@ -1595,11 +1588,6 @@ public final class MainActivity extends Activity {
                     subFlag.setVisibility(View.GONE);
                     sub.setText("в сети " + up);
                 }
-            }
-            if (DanyaVpnService.autoConnected && !DanyaVpnService.activeAutoNames.isEmpty()) {
-                sub2.setText(autoReserveSummary("Резерв Топ-3: "));
-                sub2.setVisibility(View.VISIBLE);
-            }
         } else if (st == DanyaVpnService.State.CONNECTING) {
             sub.setTextColor(cMuted);
             String nm = prefs.selectedName();
@@ -1798,13 +1786,12 @@ public final class MainActivity extends Activity {
         Map<String, Long> pings = prefs.pings();
         Set<String> favs = prefs.favorites();
         String cur = prefs.link();
-        boolean autoSel = prefs.isAuto();
         boolean subSel = prefs.subSelected();
         boolean searching = !query.isEmpty();
         List<Prefs.Server> own = prefs.servers();
         java.util.Map<String, View> cards = new java.util.HashMap<>(); // id группы → карточка (порядок — groupOrder)
         if (!own.isEmpty() && (searching || "own".equals(viewedGroup))) {
-            boolean selHere = !subSel && !autoSel;
+            boolean selHere = !subSel;
             List<Prefs.Server> shown = new ArrayList<>();
             for (Prefs.Server s : ordered(own, pings, favs)) if (matches(s, "DanyaVPN")) shown.add(s);
             if (!searching || !shown.isEmpty()) {
@@ -1838,7 +1825,7 @@ public final class MainActivity extends Activity {
         for (Prefs.Sub sb : prefs.subs()) {
             if (!searching && !sb.id.equals(viewedGroup)) continue;
             boolean selHere = false;
-            if (subSel && !autoSel) for (Prefs.Server s : sb.servers) if (s.link.equals(cur)) selHere = true;
+            if (subSel) for (Prefs.Server s : sb.servers) if (s.link.equals(cur)) selHere = true;
             // «LiteVPN | Подписка: 6 Месяцев» → заголовок «LiteVPN», остальное — во вторую строку
             String title = sb.name, extra = "";
             int bar = title.indexOf('|');
@@ -1898,62 +1885,6 @@ public final class MainActivity extends Activity {
                 serverBox.addView(onboardingCard());
             }
         }
-    }
-
-    private String autoReserveSummary(String prefix) {
-        List<Prefs.Server> top = prefs.autoTopCandidates(3);
-        Map<String, Long> pings = prefs.pings();
-        if (top.isEmpty()) return prefix + "нет узлов";
-        StringBuilder sb = new StringBuilder(prefix);
-        int start = prefix.startsWith("Резерв") && top.size() > 1 ? 1 : 0;
-        for (int i = start; i < top.size(); i++) {
-            if (i > start) sb.append(" · ");
-            Prefs.Server srv = top.get(i);
-            String[] f = splitFlag(srv.name);
-            String nm = f[1].isEmpty() ? srv.name : f[1];
-            int bar = nm.lastIndexOf('|');
-            if (bar > 0) nm = nm.substring(0, bar).trim();
-            Long ms = pings.get(srv.link);
-            sb.append(f[0]).append(' ').append(nm);
-            if (ms != null && ms > 0) sb.append(' ').append(ms).append(NB).append("мс");
-        }
-        return sb.toString();
-    }
-
-    private View autoModeRow(Map<String, Long> pings, boolean sel) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(11), dp(12), dp(11));
-        row.setMinimumHeight(dp(56));
-        if (sel) row.setBackground(accent(16));
-        Ico ic = new Ico(this, "bolt", cAccent, 2.2f);
-        ic.setPadding(dp(6), dp(6), dp(6), dp(6));
-        row.addView(ic, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        LinearLayout mid = new LinearLayout(this);
-        mid.setOrientation(LinearLayout.VERTICAL);
-        mid.setPadding(dp(8), 0, dp(6), 0);
-        TextView title = text("Авто (быстрейший · Топ-3)", 15, sel ? cAccent : cText, fBold);
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        mid.addView(title);
-        String subText = autoReserveSummary("");
-        TextView desc = text(subText.isEmpty() ? "Гибрид Топ-3 + Xray leastPing" : subText, 12, cMuted, fRegular);
-        desc.setMaxLines(2);
-        desc.setEllipsize(TextUtils.TruncateAt.END);
-        mid.addView(desc, lp(WRAP, WRAP, 3));
-        row.addView(mid, new LinearLayout.LayoutParams(0, WRAP, 1));
-        boolean connected = DanyaVpnService.state == DanyaVpnService.State.ON && DanyaVpnService.autoConnected;
-        if (connected || sel) {
-            TextView b = text(connected ? "Подключён" : "Выбрано", 11.5f, cAccent, fBold);
-            b.setPadding(dp(9), dp(4), dp(9), dp(4));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(99));
-            bg.setStroke(dp(1), cAccentBorder);
-            b.setBackground(bg);
-            row.addView(b);
-        }
-        row.setOnClickListener(v -> selectAuto());
-        return row;
     }
 
     private View onboardingCard() {
@@ -2199,7 +2130,13 @@ public final class MainActivity extends Activity {
         bg.setCornerRadius(dp(28));
         bg.setColor(cSheet);
         bg.setStroke(dp(1), cGlassBorder);
-        box.setBackground(bg);
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackground(bg);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16),0,dp(16),dp(18));
+        box.setPadding(dp(16),dp(12),dp(16),dp(8));
         View handle = new View(this);
         GradientDrawable hd = new GradientDrawable();
         hd.setCornerRadius(dp(3));
@@ -2218,11 +2155,13 @@ public final class MainActivity extends Activity {
         } else {
             box.addView(heading, lp(WRAP, WRAP, 14));
         }
-        if (info != null) box.addView(text(info, 13, cMuted, fRegular), lp(WRAP, WRAP, 5)); // подпись, не пункт
+        if (info != null) body.addView(text(info, 13, cMuted, fRegular), lp(WRAP, WRAP, 5)); // подпись, не пункт
         dragSheet(d,box);
         ScrollView sv = new ScrollView(this);
-        sv.addView(box);
-        d.setContentView(sv);
+        sv.addView(body);
+        shell.addView(box,new LinearLayout.LayoutParams(MATCH,WRAP));
+        shell.addView(sv,new LinearLayout.LayoutParams(MATCH,WRAP,1));
+        d.setContentView(shell);
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -2231,7 +2170,7 @@ public final class MainActivity extends Activity {
             w.getAttributes().y = dp(10);
             w.setDimAmount(0.6f);
         }
-        return new Object[]{d, box};
+        return new Object[]{d, body};
     }
 
     /** Пункт нижней панели: значок, название, пояснение. danger — спокойный красный. */
@@ -2293,7 +2232,7 @@ public final class MainActivity extends Activity {
                         break;
                     }
                     prefs.saveSubs(l);
-                    if (wasSel) prefs.selected(BuildConfig.IS_PERSONAL ? -1 : 0);
+                    if (wasSel) prefs.selected(-1);
                     fillServers();
                     render();
                     if (wasSel) {
@@ -2401,20 +2340,14 @@ public final class MainActivity extends Activity {
     }
 
     private void selectOwn(int i) {
-        if (i < 0 || (!prefs.isAuto() && !prefs.link().isEmpty() && i == prefs.selected() && !prefs.subSelected())) return;
+        if (i < 0 || (!prefs.link().isEmpty() && i == prefs.selected() && !prefs.subSelected())) return;
         prefs.selected(i);
         afterSelect();
     }
 
     private void selectLink(String link) {
-        if (!prefs.isAuto() && link.equals(prefs.link()) && prefs.subSelected()) return;
+        if (link.equals(prefs.link()) && prefs.subSelected()) return;
         prefs.selectLink(link);
-        afterSelect();
-    }
-
-    private void selectAuto() {
-        if (BuildConfig.IS_PERSONAL || prefs.isAuto()) return;
-        prefs.selectAuto();
         afterSelect();
     }
 
@@ -2503,7 +2436,7 @@ public final class MainActivity extends Activity {
                                 int s2 = prefs.selected();
                                 if (s2 > i || (wasSel && s2 >= l2.size())) s2 = Math.max(0, s2 - 1);
                                 String keep = prefs.subSelected() ? prefs.link() : null;
-                                prefs.selected(BuildConfig.IS_PERSONAL && wasSel ? -1 : s2);
+                                prefs.selected(wasSel ? -1 : s2);
                                 if (keep != null) prefs.selectLink(keep);
                                 prefs.saveServers(l2);
                                 fillServers();
@@ -2715,7 +2648,6 @@ public final class MainActivity extends Activity {
             String r = Subscriptions.add(this, url);
             ui.post(() -> {
                 Toast.makeText(this, r, Toast.LENGTH_LONG).show();
-                if (!BuildConfig.IS_PERSONAL && prefs.link().isEmpty()) prefs.selected(0);
                 fillServers();
                 render();
             });
@@ -3058,13 +2990,6 @@ public final class MainActivity extends Activity {
                     confirmedLink = links.get(0);
                 }
                 if (!prefs.sortByPing()) sortSnapshot = null;
-                if (full && prefs.isAuto() && DanyaVpnService.state == DanyaVpnService.State.ON) {
-                    List<String> nextLinks = new ArrayList<>();
-                    for (Prefs.Server srv : prefs.autoTopCandidates(3)) nextLinks.add(srv.link);
-                    if (!nextLinks.equals(DanyaVpnService.activeAutoLinks)) {
-                        DanyaVpnService.restartIfRunning(this);
-                    }
-                }
                 render();
                 measuringLinks.clear();
                 try { fillServers(); } finally { confirmedLink = null; }

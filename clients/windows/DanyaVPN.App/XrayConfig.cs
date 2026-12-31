@@ -96,9 +96,7 @@ public static class XrayConfig
 
     public static JsonObject Build(IList<Link> links, RouteProfile p, int socksPort = 0, IDictionary<string, string>? endpointIps = null, bool blockIpv6 = true)
     {
-        if (links.Count == 0) throw new ArgumentException("Нет ссылки сервера", nameof(links));
-        bool many = links.Count > 1;
-        string proxyField = many ? "balancerTag" : "outboundTag";
+        if (links.Count != 1) throw new ArgumentException("Выберите один сервер", nameof(links));
 
         JsonObject inbound = socksPort > 0
             ? new JsonObject
@@ -153,7 +151,7 @@ public static class XrayConfig
         for (int i = 0; i < links.Count; i++)
         {
             var l = links[i];
-            var tag = many ? $"proxy-{i + 1}" : "proxy";
+            var tag = "proxy";
             var proxy = l.Outbound(tag);
             string? resolvedIp = null;
             if (endpointIps is not null && endpointIps.TryGetValue(l.Host, out var rip) && !string.IsNullOrEmpty(rip))
@@ -200,24 +198,23 @@ public static class XrayConfig
         outbounds.Add(new JsonObject { ["tag"] = "dns-out", ["protocol"] = "dns" });
 
         var rules = new JsonArray();
-        void Rule(string field, IEnumerable<string> items, string tag, bool useBalancer = false)
+        void Rule(string field, IEnumerable<string> items, string tag)
         {
             var arr = items.ToList();
             if (arr.Count == 0) return;
-            rules.Add(new JsonObject { ["type"] = "field", [field] = new JsonArray(arr.Select(x => (JsonNode)x!).ToArray()), [useBalancer ? "balancerTag" : "outboundTag"] = tag });
+            rules.Add(new JsonObject { ["type"] = "field", [field] = new JsonArray(arr.Select(x => (JsonNode)x!).ToArray()), ["outboundTag"] = tag });
         }
         // Проверка связи/скорости из приложения — всегда через VPN
-        rules.Add(new JsonObject { ["type"] = "field", ["inboundTag"] = new JsonArray("spd-in"), [proxyField] = "proxy" });
+        rules.Add(new JsonObject { ["type"] = "field", ["inboundTag"] = new JsonArray("spd-in"), ["outboundTag"] = "proxy" });
         if (socksPort == 0)
             rules.Add(new JsonObject
             {
                 ["type"] = "field", ["inboundTag"] = new JsonArray("tun-in"),
                 ["network"] = "tcp,udp", ["port"] = "53", ["outboundTag"] = "dns-out",
             });
-        string dnsProxyTag = many ? "proxy-1" : "proxy";
+        string dnsProxyTag = "proxy";
         if (splitDns)
         {
-            // Только внутренний Yandex DoH идёт напрямую. Остальные DNS-запросы идут через sticky proxy-1 (в Auto).
             rules.Add(new JsonObject
             {
                 ["type"] = "field", ["inboundTag"] = new JsonArray("dns-internal"),
@@ -257,9 +254,8 @@ public static class XrayConfig
                 ["port"] = "443",
                 ["outboundTag"] = "block",
             });
-        // Sticky IP для ИИ и Google: при «Авто (Топ-3)» всегда идём через proxy-1, без скачков между серверами/странами
-        Rule("domain", p.ProxySites, many ? "proxy-1" : "proxy", useBalancer: false);
-        Rule("ip", p.ProxyIp, many ? "proxy-1" : "proxy", useBalancer: false);
+        Rule("domain", p.ProxySites, "proxy");
+        Rule("ip", p.ProxyIp, "proxy");
         Rule("domain", p.DirectSites, "direct");
         Rule("ip", p.DirectIp.Where(x => !serverIpSet.Contains(x)), "direct");
         // В глобальных режимах (noru/all) блокируем QUIC (UDP 443) после RU/direct-правил
@@ -269,7 +265,7 @@ public static class XrayConfig
         {
             ["type"] = "field",
             ["network"] = "tcp,udp",
-            [p.GlobalProxy && many ? "balancerTag" : "outboundTag"] = p.GlobalProxy ? "proxy" : "direct",
+            ["outboundTag"] = p.GlobalProxy ? "proxy" : "direct",
         });
 
         JsonObject dnsCfg;
@@ -333,27 +329,6 @@ public static class XrayConfig
             ["outbounds"] = outbounds,
             ["routing"] = routing,
         };
-        if (many)
-        {
-            routing["balancers"] = new JsonArray(new JsonObject
-            {
-                ["tag"] = "proxy",
-                ["selector"] = new JsonArray("proxy-"),
-                ["strategy"] = new JsonObject { ["type"] = "leastPing" },
-                ["fallbackTag"] = "proxy-1",
-            });
-            config["burstObservatory"] = new JsonObject
-            {
-                ["subjectSelector"] = new JsonArray("proxy-"),
-                ["pingConfig"] = new JsonObject
-                {
-                    ["destination"] = "https://www.gstatic.com/generate_204",
-                    ["interval"] = "5m",
-                    ["sampling"] = 2,
-                    ["timeout"] = "5s",
-                },
-            };
-        }
         return config;
     }
 
@@ -410,9 +385,9 @@ public static class XrayConfig
 
     /// <summary>Санитизированный снимок активной конфигурации для диагностики (без секретов, UUID, паролей и IP сервера).</summary>
     public static JsonObject BuildSanitizedSnapshot(Link l, RouteProfile p, AppSettings s, JsonObject cfg) =>
-        BuildSanitizedSnapshot([l], p, s, cfg, autoMode: false);
+        BuildSanitizedSnapshot([l], p, s, cfg);
 
-    public static JsonObject BuildSanitizedSnapshot(IList<Link> links, RouteProfile p, AppSettings s, JsonObject cfg, bool autoMode = false)
+    public static JsonObject BuildSanitizedSnapshot(IList<Link> links, RouteProfile p, AppSettings s, JsonObject cfg)
     {
         var primary = links.Count > 0 ? links[0] : null;
         var rules = cfg["routing"]?["rules"] as JsonArray ?? [];
@@ -435,8 +410,6 @@ public static class XrayConfig
             ["hasIpv6BlockRule"] = hasIpv6Block,
             ["port53ToDnsOut"] = port53ToDnsOut,
             ["routingRulesCount"] = rules.Count,
-            ["autoMode"] = autoMode,
-            ["topCount"] = links.Count,
             ["proxyProtocol"] = primary?.Proto ?? "",
             ["proxyNetwork"] = primary?.Q("type") ?? "",
             ["proxySecurity"] = primary?.Q("security") ?? "",

@@ -674,16 +674,8 @@ public sealed class TrayApp : IDisposable
 
     void Select(string link)
     {
-        if (string.Equals(link, AppSettings.AutoSelectKey, StringComparison.OrdinalIgnoreCase))
-        {
-            if (BuildConfig.IsPersonal || Settings.IsAuto) return;
-            Settings.Selected = AppSettings.AutoSelectKey;
-        }
-        else
-        {
-            if (!Settings.IsAuto && Settings.Current()?.Link == link) return;
-            Settings.Selected = link;
-        }
+        if (!Settings.AllServers().Any(p=>p.Link==link) || Settings.Current()?.Link==link) return;
+        Settings.Selected = link;
         Settings.Save();
         _down = _up = -1; _speedLine = ""; _line = "";
         Vpn.Reconnect();
@@ -742,12 +734,6 @@ public sealed class TrayApp : IDisposable
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             foreach (var kv in results) Settings.SetPing(kv.Key, kv.Value, now);
             Settings.Save();
-            if (Settings.IsAuto && Vpn.State == VpnState.On)
-            {
-                var nextTop = Settings.TopAutoCandidates(3).Select(x => x.Link).ToList();
-                if (!nextTop.SequenceEqual(Vpn.ActiveAutoLinks, StringComparer.Ordinal))
-                    Vpn.Reconnect();
-            }
         }
         catch (OperationCanceledException) when (run.IsCancellationRequested) { }
         catch { _window.Toast("Не удалось проверить задержку"); }
@@ -894,8 +880,8 @@ public sealed class TrayApp : IDisposable
                 Desc: desc,
                 Ms: Settings.TryGetPing(s.Link, out var v) ? v : null,
                 Age: Settings.TryGetPingAt(s.Link, out var at) ? (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at) / 60000 : null,
-                Sel: !Settings.IsAuto && s == cur,
-                Connected: Vpn.State == VpnState.On && !Vpn.IsAutoConnected && s.Link == Vpn.ConnectedLink);
+                Sel: s == cur,
+                Connected: Vpn.State == VpnState.On && s.Link == Vpn.ConnectedLink);
         }).ToList();
 
         return new UiGroup(
@@ -959,13 +945,6 @@ public sealed class TrayApp : IDisposable
             current = new UiCurrentServer(fl, Short(nm.Length > 0 ? nm : "Сервер", d), d);
         }
         var tick = TickForUi();
-        var topCandidates = Settings.TopAutoCandidates(3).Select(s =>
-        {
-            var (fl, nm) = SplitFlag(s.Name);
-            var d = Desc(s.Link);
-            return new UiAutoCandidate(s.Link, fl, Short(nm.Length > 0 ? nm : "Сервер", d), Settings.TryGetPing(s.Link, out var v) ? v : null);
-        }).ToList();
-
         var rawServer = Vpn.State == VpnState.On ? Vpn.ServerName : cur?.Name ?? "";
         var (srvFlag, srvLabel) = SplitFlag(rawServer);
         if (string.IsNullOrWhiteSpace(srvLabel)) srvLabel = rawServer;
@@ -980,7 +959,6 @@ public sealed class TrayApp : IDisposable
             ServerLabel: srvLabel,
             Current: current,
             PingingAll: _pinging == "all",
-            Auto: new UiAutoState(Settings.AllServers().Count() >= 2, Settings.IsAuto, Vpn.State == VpnState.On && Vpn.IsAutoConnected, topCandidates),
             Uptime: tick.Uptime,
             Rx: tick.Rx,
             Tx: tick.Tx,
@@ -990,7 +968,7 @@ public sealed class TrayApp : IDisposable
             Check: new UiCheck(Vpn.CheckMs, _down, _up, _speeding, _line, _lineKind, _speedLine, _speedAt, Vpn.CheckedAt?.ToString("HH:mm") ?? "", _phase, _pingDone, _pingTotal),
             Groups: groups,
             Updates: new UiUpdates(Settings.AutoUpdates, _updating, HasUpdate, _updateText, _pending?.Release.Version ?? _pendingPublic?.Version ?? ""),
-            Geo: new UiGeo(GeoAssets.ActiveSource(VpnService.CoreDir), Ago(Settings.GeoUpdatedAt)),
+            Geo: new UiGeo(GeoAssets.ActiveSource(VpnService.CoreDir), GeoAssets.FileDate(VpnService.CoreDir)),
             Mode: Settings.Mode,
             Modes: AppSettings.Modes.Select(x => new UiModeOption(x.Key, x.Title)).ToList(),
             BlockIpv6: Settings.BlockIpv6,

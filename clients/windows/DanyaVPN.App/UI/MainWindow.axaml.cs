@@ -731,36 +731,7 @@ public partial class MainWindow : Window
         }
 
         Sub2Row.Children.Clear();
-        if (s.Auto.Selected && s.Auto.Top.Count > 0)
-        {
-            var first = s.Auto.Top[0];
-            Sub2Row.IsVisible = true;
-            if (on)
-            {
-                var rest = s.Auto.Top.Skip(1).ToList();
-                if (rest.Count > 0)
-                {
-                    Sub2Row.Children.Add(new TextBlock { Text = "Резерв Топ-3:", FontSize = 12.5, Foreground = Res("MutedBrush"), VerticalAlignment = VerticalAlignment.Center });
-                    for (int i = 0; i < rest.Count; i++)
-                    {
-                        if (i > 0) Sub2Row.Children.Add(new TextBlock { Text = "·", FontSize = 12.5, Foreground = Res("MutedBrush"), VerticalAlignment = VerticalAlignment.Center });
-                        Sub2Row.Children.Add(new FlagBadge(rest[i].Flag, 16, 11));
-                        Sub2Row.Children.Add(new TextBlock { Text = rest[i].Ms is > 0 ? $"{rest[i].Ms} мс" : rest[i].Name, FontSize = 12.5, FontWeight = FontWeight.SemiBold, Foreground = Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center });
-                    }
-                }
-                else
-                {
-                    Sub2Row.Children.Add(new TextBlock { Text = "Авто · быстрейший узел", FontSize = 12.5, Foreground = Res("MutedBrush") });
-                }
-            }
-            else
-            {
-                Sub2Row.Children.Add(new TextBlock { Text = "Авто:", FontSize = 12.5, Foreground = Res("MutedBrush"), VerticalAlignment = VerticalAlignment.Center });
-                Sub2Row.Children.Add(new FlagBadge(first.Flag, 16, 11));
-                Sub2Row.Children.Add(new TextBlock { Text = first.Name, FontSize = 12.5, FontWeight = FontWeight.SemiBold, Foreground = Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center });
-            }
-        }
-        else if (!on && !wait && s.State != "Error" && s.Current is { } c)
+        if (!on && !wait && s.State != "Error" && s.Current is { } c)
         {
             Sub2Row.IsVisible = true;
             Sub2Row.Children.Add(new TextBlock { Text = "Выбран:", FontSize = 12.5, Foreground = Res("MutedBrush"), VerticalAlignment = VerticalAlignment.Center });
@@ -933,7 +904,7 @@ public partial class MainWindow : Window
 
         var activeGeo = string.IsNullOrEmpty(s.Geo.ActiveSource) ? (s.IsPersonal ? "server" : "bundled") : s.Geo.ActiveSource;
         RuBaseText.Text = "RU-база: " + GeoLabels.GetValueOrDefault(activeGeo, activeGeo);
-        RuDateText.Text = (!string.IsNullOrEmpty(s.Geo.Updated) && s.Geo.Updated != "—") ? s.Geo.Updated : "Дата неизвестна";
+        RuDateText.Text = (!string.IsNullOrEmpty(s.Geo.Updated) && s.Geo.Updated != "—") ? s.Geo.Updated : "Нет файлов";
         // Кнопка пинга всех
 
         // Кнопка обновлений в шапке

@@ -39,10 +39,7 @@ public sealed class AppSettings
     public string Link { get; set; } = "";
     public List<Server> Servers { get; set; } = [];
     public List<Sub> Subs { get; set; } = [];
-    /// <summary>Выбранный сервер: ссылка (свой или из подписки) либо AutoSelectKey.</summary>
-    public const string AutoSelectKey = "auto";
     public string Selected { get; set; } = "";
-    public bool IsAuto => !BuildConfig.IsPersonal && string.Equals(Selected, AutoSelectKey, StringComparison.OrdinalIgnoreCase);
     public List<string> GroupOrder { get; set; } = [];
     public bool OwnCollapsed { get; set; }
     public List<string> Expanded { get; set; } = [];
@@ -288,40 +285,8 @@ public sealed class AppSettings
 
     public Server? Current()
     {
-        if (IsAuto)
-            return TopAutoCandidates(1).FirstOrDefault() ?? AllServers().FirstOrDefault();
         var all = AllServers().ToList();
-        return all.FirstOrDefault(x => x.Link == Selected) ?? (BuildConfig.IsPersonal ? null : all.FirstOrDefault());
-    }
-
-    public List<Server> TopAutoCandidates(int max = 3)
-    {
-        if (max <= 0) return [];
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var valid = new List<(Server srv, int order, int tier, long ms)>();
-        int idx = 0;
-        foreach (var s in AllServers())
-        {
-            Link parsed;
-            try { parsed = DanyaVPN.Link.Parse(s.Link); }
-            catch { continue; }
-            if (!seen.Add(parsed.Key)) continue;
-            int tier = 1;
-            long ms = long.MaxValue;
-            if (TryGetPing(s.Link, out var ping))
-            {
-                if (ping > 0) { tier = 0; ms = ping; }
-                else { tier = 2; ms = long.MaxValue; }
-            }
-            valid.Add((s, idx++, tier, ms));
-        }
-        return valid
-            .OrderBy(x => x.tier)
-            .ThenBy(x => x.ms)
-            .ThenBy(x => x.order)
-            .Take(max)
-            .Select(x => x.srv)
-            .ToList();
+        return all.FirstOrDefault(x => x.Link == Selected);
     }
 
     public bool IsOwn(Server s) => Servers.Contains(s);

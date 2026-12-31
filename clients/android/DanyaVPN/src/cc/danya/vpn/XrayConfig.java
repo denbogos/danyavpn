@@ -261,12 +261,12 @@ final class XrayConfig {
                 .put("settings", new JSONObject().put("name", "xray0").put("mtu", DanyaVpnService.MTU))
                 .put("sniffing", sniff);
 
-        boolean many = links.size() > 1;
+        if (links.size()!=1) throw new IllegalArgumentException("Выберите один сервер");
         JSONArray outbounds = new JSONArray();
         List<String> serverIps = new ArrayList<>(), serverDomains = new ArrayList<>();
         for (int i = 0; i < links.size(); i++) {
             Link l = links.get(i);
-            outbounds.put(outbound(l, many ? "proxy-" + (i + 1) : "proxy"));
+            outbounds.put(outbound(l, "proxy"));
             // У чужих серверов часто домен вместо IP — для правила «ip» он не годится
             if (l.host.matches("\\d{1,3}(\\.\\d{1,3}){3}")) serverIps.add(l.host + "/32");
             else serverDomains.add("full:" + l.host);
@@ -283,20 +283,20 @@ final class XrayConfig {
         JSONObject upd = new JSONObject().put("type", "field")
                 .put("inboundTag", new JSONArray().put("upd-in"))
                 .put("ip", new JSONArray().put("127.0.0.1/32")).put("port", "8088,8089,8090")
-                .put(many ? "balancerTag" : "outboundTag", "proxy");
-        if (!many && Updater.isTrustedUpdateChannel(links.get(0))) {
+                .put("outboundTag", "proxy");
+        if (Updater.isTrustedUpdateChannel(links.get(0))) {
             rules.put(upd);
         }
         rules.put(new JSONObject().put("type", "field").put("inboundTag", new JSONArray().put("upd-in")).put("outboundTag", "block"));
         // Проверка скорости из самого приложения (оно идёт мимо туннеля): локальный вход с паролем → всегда через VPN
         rules.put(new JSONObject().put("type", "field").put("inboundTag", new JSONArray().put("spd-in"))
-                .put(many ? "balancerTag" : "outboundTag", "proxy"));
+                .put("outboundTag", "proxy"));
         // Перехват порта 53 в встроенный DNS Xray (UseIPv4) во всех режимах, включая full.
         rules.put(new JSONObject().put("type", "field")
                 .put("inboundTag", new JSONArray().put("tun-in"))
                 .put("network", "tcp,udp").put("port", "53")
                 .put("outboundTag", "dns-out"));
-        String dnsProxyTag = many ? "proxy-1" : "proxy";
+        String dnsProxyTag = "proxy";
         if (splitDns) {
             rules.put(new JSONObject().put("type", "field")
                     .put("inboundTag", new JSONArray().put("dns-internal"))
@@ -316,14 +316,14 @@ final class XrayConfig {
         }
         List<String> first = new ArrayList<>(serverIps);
         first.add("geoip:private");
-        rule(rules, "ip", first, "direct", false);
-        rule(rules, "domain", serverDomains, "direct", false);
+        rule(rules, "ip", first, "direct");
+        rule(rules, "domain", serverDomains, "direct");
         // Торренты — всегда напрямую: сервер их блокирует (жалобы правообладателей хостеру), и так быстрее
         rules.put(new JSONObject().put("type", "field").put("protocol", new JSONArray().put("bittorrent")).put("outboundTag", "direct"));
         // IPv6 в туннель не попадает (Android его блокирует сам), правило — на всякий случай.
-        rule(rules, "ip", list("::/0"), "block", false);
-        rule(rules, "domain", p.blockSites, "block", false);
-        rule(rules, "ip", p.blockIp, "block", false);
+        rule(rules, "ip", list("::/0"), "block");
+        rule(rules, "domain", p.blockSites, "block");
+        rule(rules, "ip", p.blockIp, "block");
         if (!p.proxySites.isEmpty()) {
             JSONArray psQuic = new JSONArray();
             for (String s : p.proxySites) psQuic.put(s);
@@ -332,13 +332,12 @@ final class XrayConfig {
                     .put("network", "udp").put("port", "443")
                     .put("outboundTag", "block"));
         }
-        // Sticky IP для ИИ и Google: при «Авто (Топ-3)» всегда идём через proxy-1, без скачков между серверами/странами
-        rule(rules, "domain", p.proxySites, many ? "proxy-1" : "proxy", false);
-        rule(rules, "ip", p.proxyIp, many ? "proxy-1" : "proxy", false);
-        rule(rules, "domain", p.directSites, "direct", false);
+        rule(rules, "domain", p.proxySites, "proxy");
+        rule(rules, "ip", p.proxyIp, "proxy");
+        rule(rules, "domain", p.directSites, "direct");
         List<String> dip = new ArrayList<>(p.directIp);
         dip.removeAll(serverIps);
-        rule(rules, "ip", dip, "direct", false);
+        rule(rules, "ip", dip, "direct");
         // В глобальных режимах (noru/all) блокируем QUIC (UDP 443) после RU/direct-правил
         if (p.globalProxy) {
             rules.put(new JSONObject().put("type", "field")
@@ -346,8 +345,7 @@ final class XrayConfig {
                     .put("outboundTag", "block"));
         }
         JSONObject last = new JSONObject().put("type", "field").put("network", "tcp,udp");
-        if (p.globalProxy && many) last.put("balancerTag", "proxy");
-        else last.put("outboundTag", p.globalProxy ? "proxy" : "direct");
+        last.put("outboundTag", p.globalProxy ? "proxy" : "direct");
         rules.put(last);
 
         JSONObject dnsCfg;
@@ -414,20 +412,6 @@ final class XrayConfig {
                                 .put("user", UPD_USER).put("pass", UPD_PASS))))))
                 .put("outbounds", outbounds)
                 .put("routing", routing);
-        if (many) {
-            routing.put("balancers", new JSONArray().put(new JSONObject()
-                    .put("tag", "proxy")
-                    .put("selector", new JSONArray().put("proxy-"))
-                    .put("strategy", new JSONObject().put("type", "leastPing"))
-                    .put("fallbackTag", "proxy-1")));
-            cfg.put("burstObservatory", new JSONObject()
-                    .put("subjectSelector", new JSONArray().put("proxy-"))
-                    .put("pingConfig", new JSONObject()
-                            .put("destination", "https://www.gstatic.com/generate_204")
-                            .put("interval", "5m") // реже — бережём батарею
-                            .put("sampling", 2)
-                            .put("timeout", "5s")));
-        }
         return cfg.toString();
     }
 
@@ -627,11 +611,10 @@ final class XrayConfig {
         return r;
     }
 
-    /** viaBalancer: при нескольких серверах «proxy» — это балансировщик, а не отдельный выход. */
-    private static void rule(JSONArray rules, String field, List<String> items, String tag, boolean viaBalancer) throws JSONException {
+    private static void rule(JSONArray rules, String field, List<String> items, String tag) throws JSONException {
         if (items.isEmpty()) return;
         JSONArray a = new JSONArray();
         for (String s : items) a.put(s);
-        rules.put(new JSONObject().put("type", "field").put(field, a).put(viaBalancer ? "balancerTag" : "outboundTag", tag));
+        rules.put(new JSONObject().put("type", "field").put(field, a).put("outboundTag", tag));
     }
 }

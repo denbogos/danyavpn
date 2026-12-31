@@ -76,9 +76,6 @@ public sealed class VpnService : IDisposable
     public string ServerName { get; private set; } = "";
     /// <summary>Ссылка сервера, к которому реально подключены (выбранный может отличаться до переподключения).</summary>
     public string ConnectedLink { get; private set; } = "";
-    public bool IsAutoConnected { get; private set; }
-    public IReadOnlyList<string> ActiveAutoNames { get; private set; } = [];
-    public IReadOnlyList<string> ActiveAutoLinks { get; private set; } = [];
     /// <summary>Тестовый режим без TUN: SOCKS-порт вместо адаптера (ничего в системе не меняет).</summary>
     public int TestSocksPort { get; set; }
     public event Action? Changed;
@@ -187,8 +184,7 @@ public sealed class VpnService : IDisposable
         try
         {
             var single = _s.Current();
-            var candidates = _s.IsAuto ? _s.TopAutoCandidates(3) : (single!=null ? [single] : new List<Server>());
-            if (candidates.Count == 0) { Set(VpnState.Error, _s.AllServers().Any() ? "Выберите сервер вручную" : "Нет сервера — нажмите ＋ и добавьте ссылку или подписку."); return; }
+            if (single is null) { Set(VpnState.Error, _s.AllServers().Any() ? "Выберите сервер вручную" : "Нет сервера — нажмите ＋ и добавьте ссылку или подписку."); return; }
             if (TestSocksPort == 0)
             {
                 var foreign = ForeignVpn();
@@ -205,93 +201,9 @@ public sealed class VpnService : IDisposable
             System.Text.Json.Nodes.JsonObject snapshot;
             string logTitle;
 
-            if (_s.IsAuto && candidates.Count > 1)
             {
-                Set(VpnState.Connecting, "Подбираю Топ-3…");
-                var hostCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                bool canProbeTcp = TestSocksPort == 0 && !(_dnsGuard is not null && _s.KillSwitch);
-                var parsed = new List<(Server srv, Link link)>();
-                foreach (var c in candidates)
-                {
-                    try { parsed.Add((c, Link.Parse(c.Link))); } catch { }
-                }
-                if (parsed.Count == 0)
-                    throw new InvalidOperationException("Ссылки серверов повреждены — добавьте рабочий сервер.");
-
-                if (TestSocksPort == 0)
-                {
-                    var distinctHosts = parsed.Select(x => x.link.Host).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                    foreach (var host in distinctHosts)
-                    {
-                        if (System.Net.IPAddress.TryParse(host, out _)) { hostCache[host] = host; continue; }
-                        if (_dnsGuard is not null && _s.KillSwitch && _lastEndpointHost == host && _lastEndpointIp.Length > 0)
-                        {
-                            hostCache[host] = _lastEndpointIp;
-                            continue;
-                        }
-                        try
-                        {
-                            var addresses = await System.Net.Dns.GetHostAddressesAsync(host).WaitAsync(TimeSpan.FromSeconds(5));
-                            if (_disposed || generation != _connectionGeneration) return;
-                            var address = addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
-                                ?? addresses.FirstOrDefault();
-                            if (address is not null) hostCache[host] = address.ToString();
-                        }
-                        catch { }
-                    }
-                }
-
-                List<(Server srv, Link link)> live;
-                if (canProbeTcp)
-                {
-                    var checks = parsed.Select(async item =>
-                    {
-                        var tcpHost = hostCache.TryGetValue(item.link.Host, out var ip) ? ip : item.link.Host;
-                        if (!System.Net.IPAddress.TryParse(tcpHost, out _) && !hostCache.ContainsKey(item.link.Host))
-                            return (item, ok: false);
-                        using var tcp = new TcpClient();
-                        try
-                        {
-                            await tcp.ConnectAsync(tcpHost, item.link.Port).WaitAsync(TimeSpan.FromMilliseconds(3500));
-                            return (item, ok: true);
-                        }
-                        catch { return (item, ok: false); }
-                    }).ToList();
-                    var results = await Task.WhenAll(checks);
-                    if (_disposed || generation != _connectionGeneration) return;
-                    live = results.Where(r => r.ok).Select(r => r.item).ToList();
-                    if (live.Count == 0)
-                        throw new InvalidOperationException("Ни один из Топ-3 серверов не отвечает по TCP. Проверьте интернет или замерьте пинг.");
-                }
-                else
-                {
-                    live = TestSocksPort == 0
-                        ? parsed.Where(x => hostCache.ContainsKey(x.link.Host)).ToList()
-                        : parsed;
-                    if (live.Count == 0)
-                        throw new InvalidOperationException("Не удалось разрешить адреса серверов Топ-3.");
-                }
-
-                var liveLinks = live.Select(x => x.link).ToList();
-                var liveServers = live.Select(x => x.srv).ToList();
-                _lastEndpointHost = liveLinks[0].Host;
-                if (hostCache.TryGetValue(liveLinks[0].Host, out var firstIp)) _lastEndpointIp = firstIp;
-                IsAutoConnected = liveLinks.Count > 1;
-                ActiveAutoNames = liveServers.Select(x => x.Name).ToList();
-                ActiveAutoLinks = liveServers.Select(x => x.Link).ToList();
-                ServerName = liveLinks.Count > 1 ? $"Авто · {liveServers[0].Name}" : liveServers[0].Name;
-                ConnectedLink = liveLinks.Count > 1 ? AppSettings.AutoSelectKey : liveServers[0].Link;
-                logTitle = liveLinks.Count > 1 ? $"Авто (Топ-{liveLinks.Count}): {string.Join(", ", ActiveAutoNames)}" : liveServers[0].Name;
-                cfg = XrayConfig.Build(liveLinks, profile, TestSocksPort, hostCache.Count > 0 ? hostCache : null, _s.BlockIpv6);
-                snapshot = XrayConfig.BuildSanitizedSnapshot(liveLinks, profile, _s, cfg, autoMode: true);
-            }
-            else
-            {
-                var cur = candidates[0];
+                var cur = single;
                 var link = Link.Parse(cur.Link);
-                IsAutoConnected = false;
-                ActiveAutoNames = [];
-                ActiveAutoLinks = [];
                 ServerName = cur.Name;
                 ConnectedLink = cur.Link;
                 logTitle = cur.Name;
@@ -617,9 +529,6 @@ public sealed class VpnService : IDisposable
         }
         FlushDnsCache();
         _xray = null; Since = null;
-        IsAutoConnected = false;
-        ActiveAutoNames = [];
-        ActiveAutoLinks = [];
         Set(VpnState.Off);
     }
 

@@ -288,7 +288,7 @@
                       <TextBlock x:Name="RuBaseText" Text="RU-база: встроенные"
                                  FontSize="11" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock Grid.Column="1" x:Name="RuDateText" Text="Дата неизвестна"
+                    <TextBlock Grid.Column="1" x:Name="RuDateText" Text="Проверяю…" ToolTip.Tip="Дата записи файлов активной RU-базы на ПК"
                                FontSize="11" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
                   </Grid>
                 </StackPanel>
