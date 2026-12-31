@@ -8,15 +8,15 @@
 
 Без WebView2, рекламы и телеметрии.
 
-[![Windows 3.5.1](https://img.shields.io/badge/Windows-3.5.1-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
-[![Android 3.5.1](https://img.shields.io/badge/Android-3.5.1-3DE4AF?style=flat-square&logo=android&logoColor=white)](https://github.com/denbogos/danyavpn/releases/tag/v3.5.1)
+[![Windows 3.5.2](https://img.shields.io/badge/Windows-3.5.2-3DE4AF?style=flat-square&logo=windows&logoColor=white)](https://github.com/denbogos/danyavpn/releases/latest)
+[![Android 3.5.2](https://img.shields.io/badge/Android-3.5.2-3DE4AF?style=flat-square&logo=android&logoColor=white)](https://github.com/denbogos/danyavpn/releases/tag/v3.5.2)
 [![Xray-core 26.12.22](https://img.shields.io/badge/Xray--core-26.12.22-6366F1?style=flat-square)](https://github.com/XTLS/Xray-core)
 [![License GPLv3](https://img.shields.io/badge/License-GPLv3-3B82F6?style=flat-square)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/denbogos/danyavpn/total?style=flat-square&color=10B981)](https://github.com/denbogos/danyavpn/releases)
 
 Работает с любыми совместимыми серверами и подписками: `VLESS (Reality / Vision / XHTTP)`, `VMess`, `Trojan`, `Shadowsocks`, `xrayjson` и **Clash / Mihomo YAML**.
 
-**[⬇ Windows Setup (95,1 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-3.5.1-public.exe)** · **[Portable ZIP (95,1 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-3.5.1-public-win-x64.zip)** · **[Android APK (arm64, 40,6 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-3.5.1-public.apk)** · **[SHA-256](https://github.com/denbogos/danyavpn/releases/latest/download/SHA256SUMS.txt)**
+**[⬇ Windows Setup (95,1 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-3.5.2-public.exe)** · **[Portable ZIP (95,1 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-3.5.2-public-win-x64.zip)** · **[Android APK (arm64, 40,6 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-3.5.2-public.apk)** · **[SHA-256](https://github.com/denbogos/danyavpn/releases/latest/download/SHA256SUMS.txt)**
 
 [Интерфейс](#интерфейс) · [Почему DanyaVPN](#почему-danyavpn) · [Быстрый старт](#быстрый-старт-за-30-секунд) · [Защита](#безопасность-и-приватность) · [Сборка](#для-разработчиков)
 
@@ -25,6 +25,10 @@
 ---
 
 ## Восстановление соединения
+
+**Windows и Android.** При проверке скорости цифры остаются на месте. Тонкая линия показывает, что измеряется сейчас — приём или отдача. Результат появляется сразу по завершении замера.
+
+**Android.** Во время замера над активным показателем появляется «Стоп». Нажмите на блок скорости, чтобы прервать проверку. В режиме энергосбережения индикатор меняет положение без анимации.
 
 После двух неудачных проверок клиент повторяет подключение к выбранному серверу. Автоматический выбор сервера и режим «Топ-3» удалены из всех сборок. Если раньше был выбран «Авто», выберите профиль вручную.
 
@@ -42,7 +46,7 @@
 
 ## Интерфейс
 
-### Emerald Atlas 3.5.1 для Windows
+### Emerald Atlas 3.5.2 для Windows
 
 В разделе «Внешний вид» выберите системную, тёмную, светлую тему или AMOLED. Щелчок по задержке запускает замер и открывает график за минуту. В мини-панели статистику можно свернуть и раскрыть. В разделе «Внешний вид» свечение кнопки и маршрута можно отключить отдельно от движения орбит. Если подключение не удалось, нажмите на строку под статусом, чтобы посмотреть подробности и повторить попытку.
 
@@ -67,7 +71,7 @@
 
 ### Android
 
-В Android 3.5.1 нажмите на задержку для просмотра последних 24 успешных замеров текущего сеанса. Для быстрой проверки удерживайте число в мс. Переключайте подписки свайпом по списку серверов. Потяните панель вниз за заголовок, чтобы закрыть её. Для проверки серверов группы нажмите «Обновить задержку». Во время замера скорости видны приём и отдача. Нажмите на скорость ещё раз, чтобы остановить тест.
+В Android 3.5.2 нажмите на задержку для просмотра последних 24 успешных замеров текущего сеанса. Для быстрой проверки удерживайте число в мс. Переключайте подписки свайпом по списку серверов. Потяните панель вниз за заголовок, чтобы закрыть её. Для проверки серверов группы нажмите «Обновить задержку». Во время замера скорости видны приём и отдача. Нажмите на скорость ещё раз, чтобы остановить тест.
 
 После проверки одного сервера его задержка ненадолго подсвечивается прямо в строке. Статистика трафика остаётся видимой.
 
@@ -105,9 +109,9 @@
 
 | Файл | Платформа | Размер | Когда выбрать |
 | :--- | :--- | :---: | :--- |
-| [`DanyaVPN-Setup-3.5.1-public.exe`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-3.5.1-public.exe) | Windows 10/11 (x64) | 95,1 МБ | Обычная установка с автозапуском без UAC |
-| [`DanyaVPN-Portable-3.5.1-public-win-x64.zip`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-3.5.1-public-win-x64.zip) | Windows 10/11 (x64) | 95,1 МБ | Без установки: распаковать и запустить `DanyaVPN.exe` |
-| [`DanyaVPN-3.5.1-public.apk`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-3.5.1-public.apk) | Android 8+ (arm64-v8a) | 40,6 МБ | Смартфоны и планшеты (`CN=DanyaVPN Public`) |
+| [`DanyaVPN-Setup-3.5.2-public.exe`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-3.5.2-public.exe) | Windows 10/11 (x64) | 95,1 МБ | Обычная установка с автозапуском без UAC |
+| [`DanyaVPN-Portable-3.5.2-public-win-x64.zip`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-3.5.2-public-win-x64.zip) | Windows 10/11 (x64) | 95,1 МБ | Без установки: распаковать и запустить `DanyaVPN.exe` |
+| [`DanyaVPN-3.5.2-public.apk`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-3.5.2-public.apk) | Android 8+ (arm64-v8a) | 40,6 МБ | Смартфоны и планшеты (`CN=DanyaVPN Public`) |
 | [`SHA256SUMS.txt`](https://github.com/denbogos/danyavpn/releases/latest/download/SHA256SUMS.txt) | Все | — | Контрольные суммы SHA-256 всех файлов релиза |
 
 ---
@@ -170,7 +174,7 @@ flowchart TD
 pwsh -File clients\windows\Build-WindowsDist.ps1 -Flavor public -OutDir release-public
 
 # Android: универсальный APK (подпись отдельным ключом danyavpn-public.jks)
-pwsh -File clients\android\DanyaVPN\build.ps1 -Flavor public -Out release-public\DanyaVPN-3.5.1-public.apk
+pwsh -File clients\android\DanyaVPN\build.ps1 -Flavor public -Out release-public\DanyaVPN-3.5.2-public.apk
 
 # Автотесты дистрибутивов Windows (изолированно в %TEMP%)
 pwsh -File clients\windows\tests\Test-WindowsSetup.ps1 -Flavor public -DistDir release-public

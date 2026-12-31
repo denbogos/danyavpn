@@ -951,10 +951,9 @@ public partial class MainWindow : Window
     }
 
     static Border MetricLight(Color color) => new Border {
-        IsHitTestVisible=false, CornerRadius=new CornerRadius(14), Opacity=0,
-        Background=new RadialGradientBrush { GradientStops=new GradientStops {
-            new GradientStop(color,0), new GradientStop(Color.FromArgb(0,color.R,color.G,color.B),1)
-        }}
+        IsHitTestVisible=false, CornerRadius=new CornerRadius(1), Opacity=0,
+        Height=2, Width=40, VerticalAlignment=VerticalAlignment.Bottom,
+        Margin=new Thickness(0,0,0,3), Background=new SolidColorBrush(color)
     };
 
     void Illuminate(Border light, bool active)
@@ -976,8 +975,8 @@ public partial class MainWindow : Window
         var upCol = BuildMetricColumn("Отдача", out _upValTb, out _upUnitTb, "Мбит/с", "arrUpOpen", "UpBrush");
         Grid.SetColumn(divider, 1);
         Grid.SetColumn(upCol, 2);
-        _downLight=MetricLight(Color.FromArgb(64,39,229,174));
-        _upLight=MetricLight(Color.FromArgb(68,86,163,255));
+        _downLight=MetricLight(Color.FromArgb(215,39,229,174));
+        _upLight=MetricLight(Color.FromArgb(215,86,163,255));
         Grid.SetColumn(_upLight,2);
         speeds.Children.Add(_downLight);
         speeds.Children.Add(_upLight);
@@ -1004,13 +1003,13 @@ public partial class MainWindow : Window
 
         valueTb = new TextBlock
         {
-            Text = "—", FontSize = 17, FontWeight = FontWeight.Medium, FontFeatures = TnumFeatures,
+            Text = "—", MinWidth = 32, TextAlignment = TextAlignment.Right, FontSize = 17, FontWeight = FontWeight.Medium, FontFeatures = TnumFeatures,
         };
         valueTb.Bind(TextBlock.ForegroundProperty, valueTb.GetResourceObservable("MutedBrush"));
 
         unitTb = new TextBlock
         {
-            Text = unit, FontSize = 10.5, IsVisible = false,
+            Text = unit, FontSize = 10.5, Opacity = 0,
             VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2),
         };
         unitTb.Bind(TextBlock.ForegroundProperty, unitTb.GetResourceObservable("MutedBrush"));
@@ -1030,7 +1029,6 @@ public partial class MainWindow : Window
         return column;
     }
 
-    bool _wasMeasuring;
     void RenderSmartTiles(UiState s)
     {
         var via = s.Test ? "прокси" : "VPN";
@@ -1041,18 +1039,16 @@ public partial class MainWindow : Window
             if(label==null || unit==null) return;
             label.Text = n<0 ? "—" : n.ToString("0",CultureInfo.InvariantCulture);
             label.Foreground=Res(active?"AccBrush":n<0?"MutedBrush":"TextBrush");
-            unit.IsVisible=n>=0;
+            unit.Opacity=n>=0?1:0;
         }
         Value(_latValTb,_latUnitTb,_lastLatTarget>0?_lastLatTarget:-1,_latBusy);
         if (!_latBusy && _latValTb!=null) _latValTb.Opacity=1;
         ToolTip.SetTip(LatencyTileBtn, $"Задержка через {via}\nНажмите для замера и графика за минуту");
         bool busy=s.Check.Speeding, receive=busy && s.Check.Phase!=2, send=busy && !receive;
-        if(_wasMeasuring && !busy && (s.Check.Down>=0 || s.Check.Up>=0)) Reveal(SpeedTileBtn);
-        _wasMeasuring=busy;
         Illuminate(_downLight,receive);
         Illuminate(_upLight,send);
-        Value(_downValTb,_downUnitTb,s.Check.Down,receive);
-        Value(_upValTb,_upUnitTb,s.Check.Up,send);
+        Value(_downValTb,_downUnitTb,s.Check.Down,false);
+        Value(_upValTb,_upUnitTb,s.Check.Up,false);
         ToolTip.SetTip(SpeedTileBtn,busy?"Остановить замер":$"Измерить загрузку и отдачу через {via}");
         Avalonia.Automation.AutomationProperties.SetName(SpeedTileBtn,busy?"Остановить замер":"Измерить скорость");
     }

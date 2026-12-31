@@ -120,6 +120,7 @@ public final class MainActivity extends Activity {
     private float pulsePosition=-2f;
     private final Rect visibleArea=new Rect();
     private SpeedLight speedLight;
+    private TextView downTitle,upTitle;
     private static boolean metricsExpanded;
     private static final long METRICS_HIDE_MS = 6000L;
     private final Runnable hideMetricsTask = () -> collapseMetrics(true);
@@ -597,7 +598,10 @@ public final class MainActivity extends Activity {
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER);
         top.addView(text(arrow,12,tint,fBold));
-        top.addView(text(title,11,cMuted,fMedium));
+        TextView caption=text(title,11,cMuted,fMedium);
+        caption.setSingleLine(true);
+        if(value==spdDownVal) downTitle=caption; else upTitle=caption;
+        top.addView(caption);
         col.addView(top,lp(MATCH,WRAP,0));
         LinearLayout val = new LinearLayout(this);
         val.setGravity(Gravity.CENTER);
@@ -1360,7 +1364,7 @@ public final class MainActivity extends Activity {
         boolean showSpeedNote = on && !speeding && speedNoteKind == 3;
         String note = !diagnostic.isEmpty() ? diagnostic : !lastCheck.isEmpty() ? lastCheck :
                 on && !probeNote.isEmpty() && !probeNote.startsWith("VPN ·") ? probeNote : showSpeedNote ? speedNote : "";
-        if(on && speeding && diagnostic.isEmpty()) note = speedCaption();
+        if(on && speeding && diagnostic.isEmpty()) note = queuedLatency ? "Пинг после замера · Стоп" : "";
         checkLine.setText(note);
         checkLine.setOnClickListener(failed ? v -> connectionDetails() : speeding ? v -> { stopSpeed(); render(); } : null);
         checkLine.setClickable(speeding || failed);
@@ -1519,9 +1523,6 @@ public final class MainActivity extends Activity {
     // A single gradient moves underneath both columns. No blinking text or looping shimmer.
     private final class SpeedLight extends Drawable {
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        final Matrix transform=new Matrix();
-        final RadialGradient down=new RadialGradient(0,0,1,(cAccent&0xffffff)|0x39000000,cAccent&0xffffff,Shader.TileMode.CLAMP);
-        final RadialGradient up=new RadialGradient(0,0,1,(cUp&0xffffff)|0x41000000,cUp&0xffffff,Shader.TileMode.CLAMP);
         int phase;
         float center=.25f,amount;
         ValueAnimator travel;
@@ -1544,17 +1545,11 @@ public final class MainActivity extends Activity {
         @Override public void draw(Canvas canvas){
             Rect b=getBounds();
             if(amount<=0 || b.isEmpty())return;
-            float x=b.left+b.width()*center,y=b.exactCenterY();
-            transform.setScale(b.width()*.36f,b.height()*.82f);
-            transform.postTranslate(x,y);
+            float x=b.left+b.width()*center,y=b.bottom-dp(2),r=b.width()*.135f;
             float mix=Math.max(0,Math.min(1,(center-.25f)*2));
-            if(mix<1)wash(canvas,b,down,1-mix);
-            if(mix>0)wash(canvas,b,up,mix);
-        }
-        void wash(Canvas canvas,Rect b,RadialGradient shader,float weight){
-            shader.setLocalMatrix(transform);
-            paint.setShader(shader);paint.setAlpha(Math.round(255*weight*amount));
-            canvas.drawRoundRect(b.left,b.top,b.right,b.bottom,dp(11),dp(11),paint);
+            paint.setColor(Color.rgb((int)(Color.red(cAccent)*(1-mix)+Color.red(cUp)*mix),(int)(Color.green(cAccent)*(1-mix)+Color.green(cUp)*mix),(int)(Color.blue(cAccent)*(1-mix)+Color.blue(cUp)*mix)));
+            paint.setAlpha(Math.round(215*amount));
+            canvas.drawRoundRect(x-r,y-dp(2),x+r,y,dp(1),dp(1),paint);
         }
         @Override public void setAlpha(int a){}
         @Override public void setColorFilter(android.graphics.ColorFilter f){}
@@ -2809,11 +2804,13 @@ public final class MainActivity extends Activity {
 
     private void drawSpeed(){
         boolean down=speeding && speedPhase==1, up=speeding && speedPhase==2;
-        metricValue(spdDownVal,rate(speedDown,down));
-        metricValue(spdUpVal,rate(speedUp,up));
+        downTitle.setText(speeding && !up ? "Стоп" : "Приём");
+        upTitle.setText(up ? "Стоп" : "Отдача");
+        spdDownVal.setText(rate(speedDown,down));
+        spdUpVal.setText(rate(speedUp,up));
         spdDownVal.setTextColor(speedDown>=0 || down ? cText : cMuted);
         spdUpVal.setTextColor(speedUp>=0 || up ? cText : cMuted);
-        speedTarget.setContentDescription(speeding ? "Остановить замер скорости" : "Измерить скорость");
+        speedTarget.setContentDescription(speeding ? speedCaption() : "Измерить скорость");
         int phase=speeding ? speedPhase : 0;
         speedLight.setPhase(phase,effectsAllowed());
     }
@@ -2872,7 +2869,6 @@ public final class MainActivity extends Activity {
         speedDown=down;speedUp=up;
         if (!foreground || isDestroyed()) return;
         drawSpeed();
-        if (DanyaVpnService.health!=DanyaVpnService.Health.FAILED) checkLine.setText(speedCaption());
     }
 
     private void finishSpeed(ViaVpn.CancelToken token,long session,double[] res){
