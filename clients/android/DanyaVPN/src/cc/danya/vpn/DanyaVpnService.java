@@ -94,10 +94,22 @@ public final class DanyaVpnService extends VpnService {
     static long checkMs = -1;
     static String healthDetail = "";
 
+    // No disk writes and no extra network requests.
+    private static volatile long lastSuccess;
+    private static volatile String lastSuccessLink="";
+    private static void rememberSuccess() {
+        lastSuccessLink=serverLink;
+        lastSuccess=checkedAt;
+    }
+    static long lastVerified(String link) {
+        return !link.isEmpty() && link.equals(lastSuccessLink) ? lastSuccess : 0;
+    }
     static String healthTitle() {
         switch (health) {
             case OK: return "Трафик через VPN идёт";
-            case FAILED: return "Нет ответа через VPN";
+            case FAILED:
+                if ("Физическая сеть недоступна".equals(healthDetail)) return "Нет сети";
+                return "Нет ответа через VPN";
             default: return "Проверяю связь…";
         }
     }
@@ -159,6 +171,7 @@ public final class DanyaVpnService extends VpnService {
                 checkedAt = System.currentTimeMillis();
                 healthDetail = result.detail;
                 health = result.ms > 0 ? Health.OK : Health.FAILED;
+                if(result.ms>0)rememberSuccess();
                 if (result.ms > 0) service.policy.healthy();
                 service.publishState();
             } finally {
@@ -342,13 +355,17 @@ public final class DanyaVpnService extends VpnService {
     }
 
     private void requestStart() {
-        requestStart(false);
+        requestStart(false,true);
     }
 
     private void requestStart(boolean reconfigure) {
+        requestStart(reconfigure,false);
+    }
+
+    private void requestStart(boolean reconfigure,boolean restoring) {
         wanted = true;
         int token = invalidateSession(reconfigure);
-        String msg = reconfigure ? "Применяем настройки…" : "Подключаюсь…";
+        String msg = restoring ? "Восстанавливаем…" : reconfigure ? "Применяем настройки…" : "Подключаюсь…";
         set(State.CONNECTING, msg);
         showNotification(msg);
         watchNetwork();
@@ -598,6 +615,7 @@ public final class DanyaVpnService extends VpnService {
                 checkedAt = System.currentTimeMillis();
                 healthDetail = result.detail;
                 health = result.ms > 0 ? Health.OK : Health.FAILED;
+                if(result.ms>0)rememberSuccess();
                 publishState();
                 recoverCurrent(result.ms>0);
             });
@@ -814,6 +832,7 @@ public final class DanyaVpnService extends VpnService {
                     checkedAt = System.currentTimeMillis();
                     healthDetail = result.detail;
                     health = Health.OK;
+                    rememberSuccess();
                     publishState();
                     Log.i(TAG, "смена сети без обрыва: канал живой (" + result.ms + " мс, попытка " + (attempt + 1) + ")");
                 } else if (attempt == 0) {

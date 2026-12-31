@@ -48,7 +48,7 @@ public partial class MainWindow
             }
         };
         card.PointerMoved += (_,e) => {
-            if (!CanAnimate || !_app.Settings.OrbitMotion) { layer.Background=null; return; }
+            if (!CanAnimate || !_app.Settings.CursorHighlight) { layer.Background=null; return; }
             var p=e.GetPosition(card);
             glow.Center=glow.GradientOrigin=new RelativePoint(p.X,p.Y,RelativeUnit.Absolute);
             layer.Background=glow;

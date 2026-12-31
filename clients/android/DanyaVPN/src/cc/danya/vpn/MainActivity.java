@@ -306,14 +306,22 @@ public final class MainActivity extends Activity {
         return "Не удалось подключиться";
     }
 
+    private String verificationSummary() {
+        String name=prefs.selectedName();
+        long at=DanyaVpnService.lastVerified(prefs.isAuto()?Prefs.AUTO_LINK:prefs.link());
+        String stamp=at<=0 ? "Успешных проверок пока нет" :
+            "Связь подтверждена · "+new SimpleDateFormat(android.text.format.DateUtils.isToday(at)?"HH:mm:ss":"dd.MM HH:mm",Locale.US).format(new Date(at));
+        return (name.isEmpty()?"Профиль не выбран":name)+"\n"+stamp;
+    }
+
     private void connectionDetails() {
         boolean offline = DanyaVpnService.state == DanyaVpnService.State.ERROR;
         if (offline || (DanyaVpnService.state == DanyaVpnService.State.ON && DanyaVpnService.health == DanyaVpnService.Health.FAILED)) {
             String detail = offline ? DanyaVpnService.message : DanyaVpnService.healthDetail;
-            Object[] panel = sheet(offline ? issueTitle(detail) : "Проверка связи не прошла",
-                TextUtils.isEmpty(detail) ? "Проверьте сеть и выбранный сервер." : detail, true);
+            Object[] panel = sheet(offline ? issueTitle(detail) : DanyaVpnService.healthTitle(),
+                verificationSummary()+"\n\n"+(TextUtils.isEmpty(detail) ? "Проверьте сеть и выбранный сервер." : detail), true);
             Dialog dialog = (Dialog) panel[0];
-            ((LinearLayout)panel[1]).addView(sheetItem("refresh", offline ? "Повторить подключение" : "Проверить связь", null, false, true, v -> {
+            ((LinearLayout)panel[1]).addView(sheetItem("refresh", "Повторить", offline ? "Подключиться заново" : "Проверить текущий туннель", false, true, v -> {
                 dialog.dismiss();
                 if (offline && DanyaVpnService.state == DanyaVpnService.State.ERROR) toggle();
                 else if (!offline && DanyaVpnService.state == DanyaVpnService.State.ON) requestLatency();
@@ -322,7 +330,7 @@ public final class MainActivity extends Activity {
             return;
         }
         boolean on = DanyaVpnService.state == DanyaVpnService.State.ON;
-        String details = sub.getText() + "\n" + routeText(prefs.mode()) + "\n"
+        String details = verificationSummary() + "\n\n" + routeText(prefs.mode()) + "\n"
             + ("full".equals(prefs.mode()) ? "DNS через VPN" : "Split-DNS")
             + "\nИсключения приложений имеют приоритет.";
         if (on) details += "\n" + trafficLine.getText() + "  ·  " + sessionLine.getText() + "\n" + DanyaVpnService.healthDetail;
@@ -612,7 +620,7 @@ public final class MainActivity extends Activity {
         // Вариант C: Manrope · Тихий люкс (WCAG AA >= 4.5:1)
         cText = dark ? 0xFFEDF2F7 : 0xFF141923;
         cTextSoft = dark ? 0xE0EDF2F7 : 0xE0141923;
-        cMuted = dark ? 0xFFA2AEBD : 0xFF4E5A6A;
+        cMuted = dark ? 0xFFAFBAC8 : 0xFF455262;
         cDim = dark ? 0xFFA0B2BC : 0xFF556173;
         cGlass = dark ? 0xD418202B : 0xEBFFFFFF;
         cGlassBorder = dark ? 0x0CFFFFFF : 0x0A0F172A;
@@ -1274,8 +1282,8 @@ public final class MainActivity extends Activity {
         String newStatus;
         switch (st) {
             case ON: newStatus = DanyaVpnService.health == DanyaVpnService.Health.OK ? "VPN подключён" : DanyaVpnService.healthTitle(); break;
-            case CONNECTING: newStatus = "Подключаемся…"; break;
-            case ERROR: newStatus = "Не подключено"; break;
+            case CONNECTING: newStatus = "Восстанавливаем…".equals(DanyaVpnService.message) ? DanyaVpnService.message : "Подключаемся…"; break;
+            case ERROR: newStatus = "Нужна помощь"; break;
             default: newStatus = "Отключено";
         }
         if (!newStatus.equals(lastStatusText)) {

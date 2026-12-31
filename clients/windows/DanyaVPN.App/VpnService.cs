@@ -50,9 +50,21 @@ public sealed class VpnService : IDisposable
     public DateTime? CheckedAt { get; private set; }
     public string HealthDetail { get; private set; } = "";
 
+    // Session-local only. Do not write profile addresses or timestamps to disk.
+    DateTime? _lastOk;
+    string _lastOkLink = "";
+    void RecordSuccess()
+    {
+        _lastOkLink = ConnectedLink ?? "";
+        _lastOk = DateTime.Now;
+    }
+    public DateTime? LastSuccess => _lastOkLink.Length>0 && _lastOkLink==_s.Selected ? _lastOk : null;
+    public bool NoNetwork => TestSocksPort==0 && State==VpnState.On && Health==TunnelHealth.Failed && _networkKey.Length==0;
+    public bool Recovering { get; private set; }
     public string HealthTitle => Health switch
     {
         TunnelHealth.Ok => TestSocksPort > 0 ? "Трафик через прокси идёт" : "Трафик через VPN идёт",
+        TunnelHealth.Failed when NoNetwork => "Нет сети",
         TunnelHealth.Failed => TestSocksPort > 0 ? "Нет ответа через прокси" : "Нет ответа через VPN",
         _ => "Проверяю связь…",
     };
@@ -142,6 +154,7 @@ public sealed class VpnService : IDisposable
     void Set(VpnState st, string msg = "")
     {
         if (st != VpnState.On) ResetHealth();
+        if (st != VpnState.Connecting) Recovering=false;
         State = st; Message = msg;
         _ui.Post(_ => { if (!_disposed) Changed?.Invoke(); }, null);
     }
@@ -463,6 +476,7 @@ public sealed class VpnService : IDisposable
         if (result.Ms > 0)
         {
             _restarts = 0;
+            RecordSuccess();
             _plan.healthy();
             _watchdog.Interval = TimeSpan.FromSeconds(60);
         }
@@ -497,6 +511,7 @@ public sealed class VpnService : IDisposable
             long now=Environment.TickCount64;
             if(ok)
             {
+                RecordSuccess();
                 _plan.healthy();
                 _restarts=0;
                 _watchdog.Interval=TimeSpan.FromSeconds(60);
@@ -564,6 +579,7 @@ public sealed class VpnService : IDisposable
         int delay = RetryDelays[Math.Min(_restarts, RetryDelays.Length - 1)];
         _restarts++;
         int generation = _connectionGeneration;
+        Recovering = true;
         Set(VpnState.Connecting, $"{reason} Повтор через {delay} с…");
         _ = RestartAfterDelay(delay, generation);
     }
@@ -584,6 +600,7 @@ public sealed class VpnService : IDisposable
 
     void StopCore(bool keepKillSwitch = false)
     {
+        Recovering = false;
         _stopping = true;
         ++_connectionGeneration;
         ResetHealth();
@@ -620,6 +637,7 @@ public sealed class VpnService : IDisposable
     {
         StopCore(keepKillSwitch: true);
         int generation = _connectionGeneration;
+        Recovering = true;
         Set(VpnState.Connecting, message);
         await Task.Delay(500);
         if (!_disposed && generation == _connectionGeneration) await StartCore();

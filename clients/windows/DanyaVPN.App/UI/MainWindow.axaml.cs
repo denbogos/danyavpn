@@ -196,14 +196,14 @@ public partial class MainWindow : Window
         InitAtlas();
         LensGlint.Opacity=.7;
         PwBtn.PointerEntered+=(_,_)=>{
-            if(!CanAnimate || !_app.Settings.OrbitMotion || !_app.Settings.GlowEnabled)return;
+            if(!CanAnimate || !_app.Settings.CursorHighlight)return;
             LensGlint.Transitions ??= new Transitions { new DoubleTransition {
                 Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(160), Easing=new CubicEaseOut()
             }};
             LensGlint.Opacity=1;
         };
         PwBtn.PointerMoved += (_,e) => {
-            if (!GlassLens.IsVisible || !CanAnimate || !_app.Settings.OrbitMotion || !_app.Settings.GlowEnabled) return;
+            if (!GlassLens.IsVisible || !CanAnimate || !_app.Settings.CursorHighlight) return;
             var p=e.GetPosition(PwBtn);
             Canvas.SetLeft(LensGlint, 13 + Math.Clamp((p.X-46)/7,-6,6));
             Canvas.SetTop(LensGlint, 7 + Math.Clamp((p.Y-46)/14,-3,3));
@@ -860,8 +860,8 @@ public partial class MainWindow : Window
         StatusText.Text = s.State switch
         {
             "On" => s.Health.State=="Ok" ? "VPN подключён" : string.IsNullOrEmpty(s.Health.Title) ? "Проверяю связь…" : s.Health.Title,
-            "Connecting" => "Подключаемся…",
-            "Error" => "Не подключено",
+            "Connecting" => _app.Vpn.Recovering ? "Восстанавливаем…" : "Подключаемся…",
+            "Error" => "Нужна помощь",
             _ => "Отключено",
         };
         if (previousStatus!=StatusText.Text) Reveal(StatusText);
@@ -974,6 +974,7 @@ public partial class MainWindow : Window
         StatServer.Text = s.Current is { } cs ? $"{cs.Name} · {cs.Desc}" : "—";
         StatMode.Text = s.Modes.FirstOrDefault(m => m.Key == s.Mode)?.Title ?? "";
         StatMode.Text += " · " + DnsTagText.Text;
+        LastCheck.Text = SuccessLabel();
         AboutVer.Text = "DanyaVPN " + s.Version;
         AboutXray.Text = "Xray " + s.Xray;
     }
@@ -2129,6 +2130,9 @@ public partial class MainWindow : Window
         return "Не удалось подключиться";
     }
 
+    string SuccessLabel() => _app.Vpn.LastSuccess is { } time
+        ? "Связь подтверждена · " + time.ToString(time.Date==DateTime.Today ? "HH:mm:ss" : "dd.MM HH:mm")
+        : "Успешных проверок пока нет";
     bool _issueCheck;
     Button IssueButton(bool check, string detail)
     {
@@ -2138,11 +2142,13 @@ public partial class MainWindow : Window
         ToolTip.SetTip(button,"Подробности и повторная попытка");
         button.Click+=(_,_)=>{
             _issueCheck=check;
-            IssueTitle.Text=title;
+            IssueTitle.Text=check && _app.Vpn.NoNetwork ? "Нет сети" : title;
+            IssueContext.Text=(_state?.Current?.Name ?? "Профиль не выбран")+" · "+SuccessLabel();
             IssueDetail.Text=detail;
             IssueDetail.IsVisible=!string.IsNullOrWhiteSpace(detail) && detail!=title;
-            IssueRetry.Content=check?"Проверить связь":"Повторить подключение";
+            IssueRetry.Content="Повторить";
             OpenDlg("issue");
+            IssueRetry.Focus();
         };
         return button;
     }
@@ -2265,6 +2271,16 @@ public partial class MainWindow : Window
     void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         bool busy = _openDlg is not null || MenuPopup.IsVisible;
+        if (_openDlg=="settings" && e.Key==Key.Tab && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            Button[] tabs=[ProtectionNav,SystemNav,AppearanceNav,UpdatesNav];
+            int i=AppearancePage.IsVisible?2:SystemPage.IsVisible?1:UpdatesPage.IsVisible?3:0;
+            i=(i+(e.KeyModifiers.HasFlag(KeyModifiers.Shift)?3:1))%4;
+            SelectSection(i);
+            tabs[i].Focus();
+            e.Handled=true;
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             if (busy) { CloseAll(); e.Handled = true; }

@@ -506,8 +506,8 @@
             Background="{DynamicResource DlgBgBrush}" BoxShadow="{DynamicResource DlgShadow}"
             BorderBrush="{DynamicResource Line2Brush}" BorderThickness="1">
       <StackPanel Spacing="14">
-        <TextBlock Name="IssueTitle" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
-        <TextBlock Text="Проверьте сеть и выбранный сервер." Foreground="{DynamicResource TextBrush}" />
+        <TextBlock Name="IssueTitle" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+        <TextBlock Name="IssueContext" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" />
         <ScrollViewer MaxHeight="185" HorizontalScrollBarVisibility="Disabled">
           <TextBlock Name="IssueDetail" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
         </ScrollViewer>
@@ -655,7 +655,8 @@
                   </Border>
                 </Grid>
                 <Border Height="1" Background="{DynamicResource LineBrush}" />
-            <Button Classes="setRowBtn" AutomationProperties.Name="Свечение кнопки и маршрута" Click="OnGlow"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Свечение кнопки и маршрута" Foreground="{DynamicResource TextBrush}"/><Border Name="TgGlow" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgGlowKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
+            <Button Classes="setRowBtn" AutomationProperties.Name="Свечение кнопки и линии на карте" Click="OnGlow"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Свечение кнопки и линии на карте" Foreground="{DynamicResource TextBrush}"/><Border Name="TgGlow" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgGlowKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
+            <Button Classes="setRowBtn" AutomationProperties.Name="Подсветка под курсором" Click="OnCursorHighlight"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Подсветка под курсором" Foreground="{DynamicResource TextBrush}"/><Border Name="TgCursor" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgCursorKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
             <Button Classes="setRowBtn" Click="OnMotion"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Анимация орбит и маршрута" Foreground="{DynamicResource TextBrush}"/><Border Name="TgMotion" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgMotionKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
 <Button Classes="setRowBtn" Click="OnCompact"><Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" Text="Компактная мини-панель" Foreground="{DynamicResource TextBrush}"/><Border Name="TgCompact" Grid.Column="1" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12" Background="{DynamicResource ToggleOffBrush}"><Ellipse Name="TgCompactKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White"/></Border></Grid></Button>
               </StackPanel>
@@ -746,6 +747,7 @@
         </Grid>
         <StackPanel Margin="14,6" Spacing="3">
           <TextBlock Text="Сервер" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+          <TextBlock x:Name="LastCheck" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" FontSize="13"/>
           <TextBlock x:Name="StatServer" Text="—" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel Margin="14,2,14,6" Spacing="3">

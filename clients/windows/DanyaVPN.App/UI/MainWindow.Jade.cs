@@ -21,6 +21,19 @@ public partial class MainWindow
         Push(_state);
     }
 
+    void OnCursorHighlight(object? sender, RoutedEventArgs e)
+    {
+        bool enabled = _app.Settings.CursorHighlight = !_app.Settings.CursorHighlight;
+        if (!enabled)
+        {
+            ConnReflection.Background = RoutingReflection.Background = MapReflection.Background = null;
+            LensGlint.Opacity = .7;
+            Canvas.SetLeft(LensGlint,13);
+            Canvas.SetTop(LensGlint,7);
+        }
+        SetToggle(TgCursor,TgCursorKnob,enabled);
+        _app.Settings.Save();
+    }
     bool? _appliedGlow;
     void OnMotion(object? sender, RoutedEventArgs e)
     {
@@ -40,6 +53,7 @@ public partial class MainWindow
         }
         bool move = _app.Settings.OrbitMotion;
         SetToggle(TgGlow,TgGlowKnob,glow);
+        SetToggle(TgCursor,TgCursorKnob,_app.Settings.CursorHighlight);
         SetToggle(TgMotion,TgMotionKnob,move);
         if (CanAnimate && move && _state?.State is "On" or "Connecting") _stars.Start();
         else _stars.Stop();
