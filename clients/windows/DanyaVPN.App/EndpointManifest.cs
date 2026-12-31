@@ -11,7 +11,7 @@ public sealed record VerifiedEndpoint(long Seq, string Host, int Port, DateTimeO
 
 /// <summary>
 /// Проверка подписанного ECDSA P-256 манифеста endpoint.json и безопасная замена хоста доверенного профиля сервера DanyaVPN.
-/// Резервные профили (Рига / Riga / Резерв / Backup) не перезаписываются.
+/// Резервные профили (Резерв / Backup) не перезаписываются.
 /// При пустых EndpointManifestUrl/EndpointPublicKey сетевых обращений нет.
 /// </summary>
 public static partial class EndpointManifest
@@ -23,13 +23,23 @@ public static partial class EndpointManifest
     [GeneratedRegex(@"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")]
     private static partial Regex MyDnsRegex();
 
+    static bool MatchesTrustedPin(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(HostkeyRealitySha256) || string.IsNullOrWhiteSpace(candidate)) return false;
+        foreach (var part in HostkeyRealitySha256.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (string.Equals(candidate, part, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
     public static bool IsTrustedHostkey(Link? link)
     {
         if (string.IsNullOrEmpty(HostkeyRealitySha256)) return false;
         if (link is null || string.IsNullOrEmpty(link.Host) || link.Proto != "vless" || link.Q("security") != "reality")
             return false;
         var pbkHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(link.Q("pbk")))).ToLowerInvariant();
-        return string.Equals(pbkHash, HostkeyRealitySha256, StringComparison.Ordinal);
+        return MatchesTrustedPin(pbkHash);
     }
 
     public static bool IsValidEndpointHost(string? value)
@@ -105,7 +115,7 @@ public static partial class EndpointManifest
         if (string.IsNullOrEmpty(HostkeyRealitySha256))
             throw new InvalidDataException("EndpointManifest отключён в публичной сборке.");
         var pin = p.GetProperty("realityPbkSha256").GetString() ?? "";
-        if (!string.Equals(pin, HostkeyRealitySha256, StringComparison.OrdinalIgnoreCase))
+        if (!MatchesTrustedPin(pin))
             throw new InvalidDataException("Несовпадение realityPbkSha256.");
 
         return new VerifiedEndpoint(seq, host, port, issuedAt, expiresAt);
@@ -117,7 +127,7 @@ public static partial class EndpointManifest
         {
             if (string.IsNullOrEmpty(text)) return false;
             var low = text.ToLowerInvariant();
-            return low.Contains("рига") || low.Contains("riga") || low.Contains("резерв") || low.Contains("backup");
+            return low.Contains("резерв") || low.Contains("backup");
         }
         if (HasReserveTag(name)) return true;
         if (string.IsNullOrEmpty(rawLink)) return false;

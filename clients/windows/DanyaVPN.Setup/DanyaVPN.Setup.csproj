@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DanyaVPN-Setup</AssemblyName>
     <RootNamespace>DanyaVPN.Setup</RootNamespace>
-    <Version>2.1.6</Version>
+    <Version>3.2.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\DanyaVPN.App\app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

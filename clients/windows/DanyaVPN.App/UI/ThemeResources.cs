@@ -393,6 +393,7 @@ public static class ThemeResources
             res["ScrollThumbBrush"] = Solid(Alpha("#0F172A", 0.18));
             res["BadgeBgBrush"] = Solid(Alpha("#0F9A6A", 0.10));
         }
+        res["AtlasOpacity"] = dark ? 1.0 : 0.84;
         if (dark && amoled)
         {
             res["BgColor"]=Colors.Black;

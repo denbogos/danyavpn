@@ -1,4 +1,4 @@
-﻿function Get-DanyaGeoDir([string]$CoreDir) {
+function Get-DanyaGeoDir([string]$CoreDir) {
     $pointer = Join-Path $CoreDir 'geo-active.txt'
     if ([IO.File]::Exists($pointer)) {
         $stream = [IO.File]::Open($pointer, 'Open', 'Read', ([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
@@ -17,7 +17,7 @@
     throw 'Комплект geoip.dat и geosite.dat отсутствует.'
 }
 
-function Publish-DanyaGeoPair([string]$CandidateDir, [string]$CoreDir) {
+function Publish-DanyaGeoPair([string]$CandidateDir, [string]$CoreDir, [string]$SourceTag = '') {
     $generation = 'v' + [Guid]::NewGuid().ToString('N')
     $directory = Join-Path $CoreDir "geo-sets/$generation"
     $pointer = Join-Path $CoreDir 'geo-active.txt'
@@ -36,6 +36,9 @@ function Publish-DanyaGeoPair([string]$CandidateDir, [string]$CoreDir) {
             if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $destination).Hash) {
                 throw "Контрольная сумма сохранённого файла $name не совпала."
             }
+        }
+        if ($SourceTag) {
+            [IO.File]::WriteAllText((Join-Path $directory 'geo-source.txt'), $SourceTag.Trim().ToLowerInvariant())
         }
 
         $file = [IO.File]::Open($pending, 'CreateNew', 'Write', 'None')

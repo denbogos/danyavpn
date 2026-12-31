@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
@@ -30,7 +31,6 @@ namespace DanyaVPN.Setup
         {
             try
             {
-                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
                 if (SetProcessDpiAwarenessContext(new IntPtr(-4)))
                     return;
             }
@@ -127,6 +127,7 @@ namespace DanyaVPN.Setup
         public bool NoShortcuts;
         public bool TestGui;
         public string Link = "";
+        public string Screenshot = "";
 
         public static Options Parse(string[] args)
         {
@@ -150,6 +151,10 @@ namespace DanyaVPN.Setup
                     case "--link":
                         if (i + 1 < args.Length && args[i + 1] != null)
                             o.Link = args[++i].Trim();
+                        break;
+                    case "--screenshot":
+                        if (i + 1 < args.Length && !string.IsNullOrWhiteSpace(args[i + 1]))
+                            o.Screenshot = args[++i].Trim();
                         break;
                 }
             }
@@ -339,13 +344,42 @@ namespace DanyaVPN.Setup
         {
             if (string.IsNullOrWhiteSpace(raw)) return false;
             string s = raw.Trim();
-            string[] prefixes = new string[] { "vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://" };
+            string[] prefixes = new string[] { "vless://", "vmess://", "trojan://", "ss://" };
             for (int i = 0; i < prefixes.Length; i++)
             {
                 if (s.StartsWith(prefixes[i], StringComparison.OrdinalIgnoreCase) && s.Length > prefixes[i].Length + 3)
                     return true;
             }
             return false;
+        }
+
+        public static string DescribeVpnLink(string raw)
+        {
+            string s = (raw ?? "").Trim();
+            string proto = "VPN";
+            if (s.StartsWith("vless://", StringComparison.OrdinalIgnoreCase)) proto = "VLESS";
+            else if (s.StartsWith("vmess://", StringComparison.OrdinalIgnoreCase)) proto = "VMess";
+            else if (s.StartsWith("trojan://", StringComparison.OrdinalIgnoreCase)) proto = "Trojan";
+            else if (s.StartsWith("ss://", StringComparison.OrdinalIgnoreCase)) proto = "Shadowsocks";
+
+            List<string> parts = new List<string>();
+            parts.Add(proto);
+
+            string lower = s.ToLowerInvariant();
+            if (lower.Contains("security=reality")) parts.Add("Reality");
+            else if (lower.Contains("security=tls")) parts.Add("TLS");
+
+            if (lower.Contains("type=xhttp")) parts.Add("XHTTP");
+            else if (lower.Contains("type=ws")) parts.Add("WS");
+            else if (lower.Contains("type=grpc")) parts.Add("gRPC");
+
+            string name = ExtractServerName(s);
+            if (!string.IsNullOrEmpty(name))
+            {
+                if (name.Length > 30) name = name.Substring(0, 29) + "…";
+                parts.Add(name);
+            }
+            return string.Join(" · ", parts.ToArray());
         }
 
         private static string ExtractServerName(string link)
@@ -371,7 +405,7 @@ namespace DanyaVPN.Setup
             catch
             {
             }
-            return "DanyaVPN";
+            return "";
         }
 
         private static string JsonEscape(string s)
@@ -406,6 +440,7 @@ namespace DanyaVPN.Setup
             bool hasLink = IsSupportedVpnLink(link);
             string trimmed = hasLink ? link.Trim() : "";
             string name = hasLink ? ExtractServerName(trimmed) : "";
+            if (string.IsNullOrEmpty(name)) name = "DanyaVPN";
 
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("{");
@@ -427,6 +462,21 @@ namespace DanyaVPN.Setup
             sb.AppendFormat("  \"WasConnected\": {0}\r\n", hasLink ? "true" : "false");
             sb.Append("}");
             return sb.ToString();
+        }
+
+        public static bool IsExistingInstall(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return false;
+            try
+            {
+                string full = Path.GetFullPath(dir);
+                return File.Exists(Path.Combine(full, "DanyaVPN.exe"))
+                    || File.Exists(Path.Combine(full, "settings.json"));
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static void Report(Action<int, string> progress, int pct, string msg)
@@ -519,7 +569,6 @@ namespace DanyaVPN.Setup
                     if (!destPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Небезопасный путь в архиве: " + entry.FullName);
 
-                    // Никогда не затираем существующий settings.json при обновлении/повторной установке
                     if (string.Equals(entry.FullName, "settings.json", StringComparison.OrdinalIgnoreCase) && File.Exists(destPath))
                         continue;
 
@@ -533,7 +582,6 @@ namespace DanyaVPN.Setup
                 }
             }
 
-            // Стартовые защищённые настройки (+ личная ссылка, если указана) — только если settings.json ещё не существует
             string settingsPath = Path.Combine(targetDir, "settings.json");
             bool wroteLink = false;
             if (!File.Exists(settingsPath) && (hardenDefaults || IsSupportedVpnLink(opts.Link)))
@@ -543,7 +591,6 @@ namespace DanyaVPN.Setup
                 File.WriteAllText(settingsPath, BuildSettingsJson(hardenDefaults, opts.Link), new UTF8Encoding(false));
             }
 
-            // Копируем ТОЛЬКО лёгкий стаб как деинсталлятор (без 370 МБ хвоста)
             string uninstallerPath = Path.Combine(targetDir, "Uninstall-DanyaVPN.exe");
             string selfFull = Path.GetFullPath(overlay.ExePath);
             if (!string.Equals(selfFull, Path.GetFullPath(uninstallerPath), StringComparison.OrdinalIgnoreCase))
@@ -737,6 +784,107 @@ namespace DanyaVPN.Setup
         }
     }
 
+    internal static class GdiHelper
+    {
+        public static GraphicsPath RoundedRect(Rectangle rect, int radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            int d = radius * 2;
+            if (d > rect.Width) d = rect.Width;
+            if (d > rect.Height) d = rect.Height;
+            if (d <= 0)
+            {
+                path.AddRectangle(rect);
+                return path;
+            }
+            Rectangle arc = new Rectangle(rect.Location, new Size(d, d));
+            path.AddArc(arc, 180, 90);
+            arc.X = rect.Right - d;
+            path.AddArc(arc, 270, 90);
+            arc.Y = rect.Bottom - d;
+            path.AddArc(arc, 0, 90);
+            arc.X = rect.Left;
+            path.AddArc(arc, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    internal sealed class RoundedPanel : Panel
+    {
+        public int CornerRadius = 14;
+        public Color FillColor = Color.FromArgb(0x10, 0x19, 0x1F);
+        public Color BorderColor = Color.FromArgb(0x20, 0x32, 0x38);
+
+        public RoundedPanel()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle rect = new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+            using (GraphicsPath path = GdiHelper.RoundedRect(rect, CornerRadius))
+            using (SolidBrush fill = new SolidBrush(FillColor))
+            using (Pen pen = new Pen(BorderColor, 1f))
+            {
+                e.Graphics.FillPath(fill, path);
+                e.Graphics.DrawPath(pen, path);
+            }
+        }
+    }
+
+    internal sealed class EmeraldProgressBar : Control
+    {
+        private int _value;
+        public int Value
+        {
+            get { return _value; }
+            set
+            {
+                int clamped = Math.Max(0, Math.Min(100, value));
+                if (_value != clamped)
+                {
+                    _value = clamped;
+                    Invalidate();
+                }
+            }
+        }
+
+        public EmeraldProgressBar()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            int r = Math.Max(2, Height / 2);
+            Rectangle trackRect = new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+            using (GraphicsPath trackPath = GdiHelper.RoundedRect(trackRect, r))
+            using (SolidBrush trackBrush = new SolidBrush(Color.FromArgb(0x1A, 0x25, 0x2E)))
+            {
+                e.Graphics.FillPath(trackBrush, trackPath);
+            }
+
+            if (_value > 0)
+            {
+                int fillW = Math.Max(Height, (int)Math.Round(trackRect.Width * (_value / 100.0)));
+                if (fillW > trackRect.Width) fillW = trackRect.Width;
+                Rectangle fillRect = new Rectangle(0, 0, fillW, trackRect.Height);
+                using (GraphicsPath fillPath = GdiHelper.RoundedRect(fillRect, r))
+                using (LinearGradientBrush fillBrush = new LinearGradientBrush(fillRect, Color.FromArgb(0x1F, 0xAE, 0x7C), Color.FromArgb(0x3D, 0xE4, 0xAF), LinearGradientMode.Horizontal))
+                {
+                    e.Graphics.FillPath(fillBrush, fillPath);
+                }
+            }
+        }
+    }
+
     internal sealed class SetupForm : Form
     {
         public int ExitCode = 0;
@@ -770,6 +918,8 @@ namespace DanyaVPN.Setup
                 DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
                 int round = 2;
                 DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
+                int border = 0x0032351F;
+                DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));
             }
             catch
             {
@@ -782,25 +932,54 @@ namespace DanyaVPN.Setup
             SendMessage(Handle, 0xA1, 2, 0);
         }
 
-        private static readonly Color Bg = Color.FromArgb(0x0A, 0x0D, 0x13);
-        private static readonly Color Card = Color.FromArgb(0x17, 0x1E, 0x29);
+        private static readonly Color BgTop = Color.FromArgb(0x0F, 0x38, 0x2F);
+        private static readonly Color BgMid = Color.FromArgb(0x08, 0x0F, 0x13);
+        private static readonly Color BgBot = Color.FromArgb(0x07, 0x10, 0x0E);
+        private static readonly Color TopBarBg = Color.FromArgb(0x09, 0x14, 0x16);
+        private static readonly Color Card = Color.FromArgb(0x10, 0x19, 0x1F);
+        private static readonly Color InputBg = Color.FromArgb(0x07, 0x0C, 0x10);
         private static readonly Color TextMain = Color.FromArgb(0xED, 0xF2, 0xF7);
-        private static readonly Color TextMuted = Color.FromArgb(0xA2, 0xAE, 0xBD);
+        private static readonly Color TextMuted = Color.FromArgb(0x9B, 0xA8, 0xB8);
         private static readonly Color Accent = Color.FromArgb(0x3D, 0xE4, 0xAF);
+        private static readonly Color AccentBg = Color.FromArgb(0x18, 0x45, 0x3B);
+        private static readonly Color BorderLine = Color.FromArgb(0x20, 0x32, 0x38);
+        private static readonly Color Warn = Color.FromArgb(0xF2, 0xB3, 0x3D);
 
         private readonly Options _opts;
         private readonly TextBox _dirBox;
         private readonly Button _browseBtn;
+        private readonly Label _modeBadge;
         private readonly TextBox _linkBox;
         private readonly Button _pasteBtn;
+        private readonly Button _clearBtn;
         private readonly Label _linkHint;
         private readonly CheckBox _chkAuto;
         private readonly CheckBox _chkHarden;
         private readonly CheckBox _chkShortcuts;
-        private readonly ProgressBar _bar;
+        private readonly EmeraldProgressBar _bar;
         private readonly Label _status;
+        private readonly Label _pctLabel;
         private readonly Button _installBtn;
         private readonly Button _closeBtn;
+        private bool _isUpdateMode;
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Rectangle r = ClientRectangle;
+            if (r.Width <= 0 || r.Height <= 0) return;
+            using (LinearGradientBrush bg = new LinearGradientBrush(r, BgTop, BgBot, 42f))
+            {
+                ColorBlend blend = new ColorBlend(3);
+                blend.Colors = new Color[] { BgTop, BgMid, BgBot };
+                blend.Positions = new float[] { 0f, 0.48f, 1f };
+                bg.InterpolationColors = blend;
+                e.Graphics.FillRectangle(bg, r);
+            }
+            using (Pen border = new Pen(Color.FromArgb(0x1F, 0x35, 0x32), 1f))
+            {
+                e.Graphics.DrawRectangle(border, 0, 0, r.Width - 1, r.Height - 1);
+            }
+        }
 
         private Button MakeTopBtn(string glyph, Color hover, Action onClick)
         {
@@ -809,8 +988,8 @@ namespace DanyaVPN.Setup
             b.Dock = DockStyle.Right;
             b.Width = 44;
             b.FlatStyle = FlatStyle.Flat;
-            b.BackColor = Bg;
-            b.ForeColor = Color.FromArgb(0xDC, 0xE7, 0xF3);
+            b.BackColor = TopBarBg;
+            b.ForeColor = TextMain;
             b.Font = new Font("Segoe UI", 9.5f);
             b.TabStop = false;
             b.FlatAppearance.BorderSize = 0;
@@ -825,77 +1004,112 @@ namespace DanyaVPN.Setup
             cb.Text = text;
             cb.Checked = isChecked;
             cb.Location = new Point(16, top);
-            cb.Size = new Size(480, 32);
+            cb.Size = new Size(480, 28);
             cb.ForeColor = TextMain;
             cb.BackColor = Card;
             return cb;
         }
 
+        private static void PaintBrandGlyph(object sender, PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (Pen p = new Pen(Accent, 3.0f))
+            {
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                e.Graphics.DrawLine(p, 3f, 11f, 10f, 4f);
+                e.Graphics.DrawLine(p, 5f, 16f, 16f, 5f);
+                e.Graphics.DrawLine(p, 10f, 19f, 20f, 9f);
+            }
+        }
+
         public SetupForm(Options opts)
         {
             _opts = opts;
+            DoubleBuffered = true;
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96f, 96f);
             Text = string.Format("Установка {0} {1}", Program.AppName, Program.AppVersion);
-            ClientSize = new Size(560, 536);
+            ClientSize = new Size(560, 560);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Bg;
+            BackColor = BgMid;
             ForeColor = TextMain;
             Font = new Font("Segoe UI", 9.5f);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             Panel topBar = new Panel();
             topBar.Dock = DockStyle.Top;
-            topBar.Height = 36;
-            topBar.BackColor = Bg;
+            topBar.Height = 40;
+            topBar.BackColor = TopBarBg;
 
             Panel topLine = new Panel();
             topLine.Dock = DockStyle.Bottom;
             topLine.Height = 1;
-            topLine.BackColor = Color.FromArgb(0x22, 0x2A, 0x38);
+            topLine.BackColor = BorderLine;
+
+            PictureBox logo = new PictureBox();
+            logo.Location = new Point(14, 9);
+            logo.Size = new Size(22, 22);
+            logo.BackColor = TopBarBg;
+            logo.Paint += PaintBrandGlyph;
 
             Label topTitle = new Label();
             topTitle.Text = Text;
-            topTitle.AutoSize = false;
-            topTitle.Dock = DockStyle.Fill;
-            topTitle.ForeColor = TextMuted;
-            topTitle.Font = new Font("Segoe UI", 9f);
-            topTitle.TextAlign = ContentAlignment.MiddleLeft;
-            topTitle.Padding = new Padding(14, 0, 0, 0);
+            topTitle.AutoSize = true;
+            topTitle.Location = new Point(42, 11);
+            topTitle.ForeColor = TextMain;
+            topTitle.Font = new Font("Segoe UI", 9.2f, FontStyle.Bold);
+
+            Label pill = new Label();
+            pill.Text = "Автономно · без UAC";
+            pill.AutoSize = true;
+            pill.Location = new Point(236, 11);
+            pill.Padding = new Padding(6, 1, 6, 1);
+            pill.BackColor = AccentBg;
+            pill.ForeColor = Accent;
+            pill.Font = new Font("Segoe UI", 8.0f, FontStyle.Bold);
 
             topBar.MouseDown += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) DragWindow(); };
             topTitle.MouseDown += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) DragWindow(); };
 
             Button winClose = MakeTopBtn("✕", Color.FromArgb(0xC4, 0x2B, 0x38), delegate { if (_closeBtn.Enabled) Close(); });
-            Button winMin = MakeTopBtn("—", Color.FromArgb(0x22, 0x2A, 0x38), delegate { WindowState = FormWindowState.Minimized; });
+            Button winMin = MakeTopBtn("—", Color.FromArgb(0x1E, 0x2D, 0x33), delegate { WindowState = FormWindowState.Minimized; });
+            topBar.Controls.Add(logo);
             topBar.Controls.Add(topTitle);
+            topBar.Controls.Add(pill);
             topBar.Controls.Add(winMin);
             topBar.Controls.Add(winClose);
             topBar.Controls.Add(topLine);
 
             Label title = new Label();
             title.Text = string.Format("{0} {1}", Program.AppName, Program.AppVersion);
-            title.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
+            title.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
             title.ForeColor = TextMain;
-            title.Location = new Point(24, 52);
+            title.BackColor = Color.Transparent;
+            title.Location = new Point(24, 54);
             title.AutoSize = true;
 
             Label subtitle = new Label();
-            subtitle.Text = "Автономная установка с защищёнными настройками по умолчанию";
+            subtitle.Text = "Emerald Atlas · защищённые настройки, Split-DNS и автозапуск";
             subtitle.ForeColor = TextMuted;
-            subtitle.Location = new Point(26, 84);
+            subtitle.BackColor = Color.Transparent;
+            subtitle.Location = new Point(26, 88);
             subtitle.Size = new Size(510, 20);
 
-            Panel panel = new Panel();
-            panel.BackColor = Card;
-            panel.Location = new Point(24, 114);
-            panel.Size = new Size(512, 304);
+            RoundedPanel panel = new RoundedPanel();
+            panel.CornerRadius = 14;
+            panel.FillColor = Card;
+            panel.BorderColor = BorderLine;
+            panel.BackColor = Color.Transparent;
+            panel.Location = new Point(24, 118);
+            panel.Size = new Size(512, 326);
 
             Label dirLabel = new Label();
             dirLabel.Text = "Папка установки:";
             dirLabel.ForeColor = TextMuted;
+            dirLabel.BackColor = Card;
             dirLabel.Location = new Point(16, 14);
             dirLabel.AutoSize = true;
 
@@ -903,7 +1117,7 @@ namespace DanyaVPN.Setup
             _dirBox.Text = opts.Dir;
             _dirBox.Location = new Point(16, 36);
             _dirBox.Size = new Size(388, 26);
-            _dirBox.BackColor = Bg;
+            _dirBox.BackColor = InputBg;
             _dirBox.ForeColor = TextMain;
             _dirBox.BorderStyle = BorderStyle.FixedSingle;
 
@@ -912,9 +1126,9 @@ namespace DanyaVPN.Setup
             _browseBtn.Location = new Point(412, 34);
             _browseBtn.Size = new Size(84, 30);
             _browseBtn.FlatStyle = FlatStyle.Flat;
-            _browseBtn.BackColor = Bg;
+            _browseBtn.BackColor = InputBg;
             _browseBtn.ForeColor = TextMain;
-            _browseBtn.FlatAppearance.BorderColor = Color.FromArgb(0x33, 0x41, 0x55);
+            _browseBtn.FlatAppearance.BorderColor = BorderLine;
             _browseBtn.Click += delegate
             {
                 using (FolderBrowserDialog dlg = new FolderBrowserDialog())
@@ -925,27 +1139,49 @@ namespace DanyaVPN.Setup
                 }
             };
 
+            _modeBadge = new Label();
+            _modeBadge.Location = new Point(16, 68);
+            _modeBadge.Size = new Size(480, 20);
+            _modeBadge.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _modeBadge.BackColor = Card;
+            _modeBadge.ForeColor = TextMuted;
+
             Label linkLabel = new Label();
-            linkLabel.Text = "Ссылка VPN (необязательно — vless, vmess, trojan, ss, hy2):";
+            linkLabel.Text = "Ссылка сервера (необязательно — vless, vmess, trojan, ss):";
             linkLabel.ForeColor = TextMuted;
-            linkLabel.Location = new Point(16, 78);
+            linkLabel.BackColor = Card;
+            linkLabel.Location = new Point(16, 98);
             linkLabel.AutoSize = true;
 
             _linkBox = new TextBox();
-            _linkBox.Location = new Point(16, 100);
-            _linkBox.Size = new Size(388, 26);
-            _linkBox.BackColor = Bg;
+            _linkBox.Location = new Point(16, 120);
+            _linkBox.Size = new Size(350, 26);
+            _linkBox.BackColor = InputBg;
             _linkBox.ForeColor = TextMain;
             _linkBox.BorderStyle = BorderStyle.FixedSingle;
 
+            _clearBtn = new Button();
+            _clearBtn.Text = "✕";
+            _clearBtn.Location = new Point(372, 118);
+            _clearBtn.Size = new Size(32, 30);
+            _clearBtn.FlatStyle = FlatStyle.Flat;
+            _clearBtn.BackColor = InputBg;
+            _clearBtn.ForeColor = TextMuted;
+            _clearBtn.FlatAppearance.BorderColor = BorderLine;
+            _clearBtn.Click += delegate
+            {
+                _linkBox.Text = "";
+                UpdateLinkHint(false);
+            };
+
             _pasteBtn = new Button();
             _pasteBtn.Text = "Вставить";
-            _pasteBtn.Location = new Point(412, 98);
+            _pasteBtn.Location = new Point(412, 118);
             _pasteBtn.Size = new Size(84, 30);
             _pasteBtn.FlatStyle = FlatStyle.Flat;
-            _pasteBtn.BackColor = Bg;
-            _pasteBtn.ForeColor = TextMain;
-            _pasteBtn.FlatAppearance.BorderColor = Color.FromArgb(0x33, 0x41, 0x55);
+            _pasteBtn.BackColor = AccentBg;
+            _pasteBtn.ForeColor = Accent;
+            _pasteBtn.FlatAppearance.BorderColor = Color.FromArgb(0x2B, 0x7A, 0x62);
             _pasteBtn.Click += delegate
             {
                 try
@@ -964,42 +1200,58 @@ namespace DanyaVPN.Setup
 
             _linkHint = new Label();
             _linkHint.ForeColor = TextMuted;
+            _linkHint.BackColor = Card;
             _linkHint.Font = new Font("Segoe UI", 8.5f);
-            _linkHint.Location = new Point(16, 130);
-            _linkHint.Size = new Size(480, 18);
-            _linkHint.Text = "Если вставить ссылку сейчас — VPN подключится сразу после установки.";
+            _linkHint.Location = new Point(16, 152);
+            _linkHint.Size = new Size(480, 20);
 
-            _chkAuto = MakeCheck("Запускать вместе с Windows (без окна UAC)", 162, true);
-            _chkHarden = MakeCheck("Включить защиту сразу (Kill Switch, блок IPv6, «Кроме РФ»)", 202, true);
-            _chkShortcuts = MakeCheck("Создать ярлыки на Рабочем столе и в меню «Пуск»", 248, true);
+            Panel divider = new Panel();
+            divider.Location = new Point(16, 180);
+            divider.Size = new Size(480, 1);
+            divider.BackColor = BorderLine;
+
+            _chkAuto = MakeCheck("Запускать вместе с Windows (без окна UAC)", 194, true);
+            _chkHarden = MakeCheck("Включить защиту сразу (Kill Switch, блок IPv6, «Кроме РФ»)", 230, true);
+            _chkShortcuts = MakeCheck("Создать ярлыки на Рабочем столе и в меню «Пуск»", 266, true);
 
             panel.Controls.Add(dirLabel);
             panel.Controls.Add(_dirBox);
             panel.Controls.Add(_browseBtn);
+            panel.Controls.Add(_modeBadge);
             panel.Controls.Add(linkLabel);
             panel.Controls.Add(_linkBox);
+            panel.Controls.Add(_clearBtn);
             panel.Controls.Add(_pasteBtn);
             panel.Controls.Add(_linkHint);
+            panel.Controls.Add(divider);
             panel.Controls.Add(_chkAuto);
             panel.Controls.Add(_chkHarden);
             panel.Controls.Add(_chkShortcuts);
 
-            _bar = new ProgressBar();
-            _bar.Location = new Point(24, 432);
-            _bar.Size = new Size(512, 14);
-            _bar.Minimum = 0;
-            _bar.Maximum = 100;
+            _bar = new EmeraldProgressBar();
+            _bar.Location = new Point(24, 460);
+            _bar.Size = new Size(512, 10);
 
             _status = new Label();
             _status.Text = "Готово к установке.";
             _status.ForeColor = TextMuted;
-            _status.Location = new Point(24, 452);
-            _status.Size = new Size(512, 22);
+            _status.BackColor = Color.Transparent;
+            _status.Location = new Point(24, 476);
+            _status.Size = new Size(456, 20);
+
+            _pctLabel = new Label();
+            _pctLabel.Text = "0%";
+            _pctLabel.TextAlign = ContentAlignment.MiddleRight;
+            _pctLabel.ForeColor = Accent;
+            _pctLabel.BackColor = Color.Transparent;
+            _pctLabel.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
+            _pctLabel.Location = new Point(484, 476);
+            _pctLabel.Size = new Size(52, 20);
 
             _installBtn = new Button();
             _installBtn.Text = "Установить";
-            _installBtn.Location = new Point(316, 484);
-            _installBtn.Size = new Size(124, 34);
+            _installBtn.Location = new Point(308, 508);
+            _installBtn.Size = new Size(132, 36);
             _installBtn.FlatStyle = FlatStyle.Flat;
             _installBtn.BackColor = Accent;
             _installBtn.ForeColor = Color.FromArgb(0x04, 0x19, 0x12);
@@ -1009,12 +1261,12 @@ namespace DanyaVPN.Setup
 
             _closeBtn = new Button();
             _closeBtn.Text = "Закрыть";
-            _closeBtn.Location = new Point(448, 484);
-            _closeBtn.Size = new Size(88, 34);
+            _closeBtn.Location = new Point(448, 508);
+            _closeBtn.Size = new Size(88, 36);
             _closeBtn.FlatStyle = FlatStyle.Flat;
             _closeBtn.BackColor = Card;
             _closeBtn.ForeColor = TextMain;
-            _closeBtn.FlatAppearance.BorderColor = Color.FromArgb(0x33, 0x41, 0x55);
+            _closeBtn.FlatAppearance.BorderColor = BorderLine;
             _closeBtn.Click += delegate { Close(); };
 
             Controls.Add(title);
@@ -1022,6 +1274,7 @@ namespace DanyaVPN.Setup
             Controls.Add(panel);
             Controls.Add(_bar);
             Controls.Add(_status);
+            Controls.Add(_pctLabel);
             Controls.Add(_installBtn);
             Controls.Add(_closeBtn);
             Controls.Add(topBar);
@@ -1031,7 +1284,7 @@ namespace DanyaVPN.Setup
                 _linkBox.Text = opts.Link;
                 UpdateLinkHint(false);
             }
-            else if (!opts.TestGui)
+            else if (!opts.TestGui && string.IsNullOrEmpty(opts.Screenshot))
             {
                 try
                 {
@@ -1049,10 +1302,16 @@ namespace DanyaVPN.Setup
                 {
                 }
             }
+            else
+            {
+                UpdateLinkHint(false);
+            }
 
             _linkBox.TextChanged += delegate { UpdateLinkHint(false); };
+            _dirBox.TextChanged += delegate { UpdateInstallMode(); };
+            UpdateInstallMode();
 
-            if (opts.TestGui)
+            if (opts.TestGui || !string.IsNullOrEmpty(opts.Screenshot))
             {
                 Shown += async delegate
                 {
@@ -1060,15 +1319,43 @@ namespace DanyaVPN.Setup
                     {
                         ValidateLayout(this);
                         ValidateLayout(panel);
+                        if (!string.IsNullOrEmpty(opts.Screenshot))
+                        {
+                            await Task.Delay(250);
+                            using (Bitmap bmp = new Bitmap(Width, Height))
+                            {
+                                DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                                bmp.Save(opts.Screenshot, System.Drawing.Imaging.ImageFormat.Png);
+                            }
+                        }
                     }
                     catch (Exception ex)
                     {
                         try { Console.Error.WriteLine(ex.Message); } catch { }
                         ExitCode = 2;
                     }
-                    await Task.Delay(300);
+                    await Task.Delay(150);
                     Close();
                 };
+            }
+        }
+
+        private void UpdateInstallMode()
+        {
+            _isUpdateMode = Installer.IsExistingInstall(_dirBox.Text);
+            if (_isUpdateMode)
+            {
+                _modeBadge.ForeColor = Accent;
+                _modeBadge.Text = "✓ Найдена существующая установка — серверы и настройки сохранятся";
+                _installBtn.Text = "Обновить";
+                if (_bar.Value == 0) _status.Text = "Готово к обновлению.";
+            }
+            else
+            {
+                _modeBadge.ForeColor = TextMuted;
+                _modeBadge.Text = "Чистая установка в указанную папку";
+                _installBtn.Text = "Установить";
+                if (_bar.Value == 0) _status.Text = "Готово к установке.";
             }
         }
 
@@ -1091,6 +1378,7 @@ namespace DanyaVPN.Setup
         private void UpdateLinkHint(bool fromClipboard)
         {
             string val = (_linkBox.Text ?? "").Trim();
+            _clearBtn.Enabled = val.Length > 0;
             if (val.Length == 0)
             {
                 _linkHint.ForeColor = TextMuted;
@@ -1098,15 +1386,16 @@ namespace DanyaVPN.Setup
             }
             else if (Installer.IsSupportedVpnLink(val))
             {
+                string desc = Installer.DescribeVpnLink(val);
                 _linkHint.ForeColor = Accent;
                 _linkHint.Text = fromClipboard
-                    ? "Ссылка автоматически подхвачена из буфера обмена"
-                    : "Ссылка распознана — сервер будет добавлен автоматически.";
+                    ? "✓ Из буфера: " + desc
+                    : "✓ Распознано: " + desc;
             }
             else
             {
-                _linkHint.ForeColor = Color.FromArgb(0xF2, 0xB3, 0x3D);
-                _linkHint.Text = "Не распознано. Поддерживаются vless://, vmess://, trojan://, ss://, hy2://.";
+                _linkHint.ForeColor = Warn;
+                _linkHint.Text = "Не распознано. Поддерживаются vless://, vmess://, trojan://, ss://.";
             }
         }
 
@@ -1118,6 +1407,7 @@ namespace DanyaVPN.Setup
             _browseBtn.Enabled = enabled;
             _linkBox.Enabled = enabled;
             _pasteBtn.Enabled = enabled;
+            _clearBtn.Enabled = enabled && (_linkBox.Text ?? "").Trim().Length > 0;
             _chkAuto.Enabled = enabled;
             _chkHarden.Enabled = enabled;
             _chkShortcuts.Enabled = enabled;
@@ -1130,7 +1420,7 @@ namespace DanyaVPN.Setup
             {
                 MessageBox.Show(
                     this,
-                    "В поле ссылки указан неподдерживаемый формат.\nОчистите поле или вставьте ссылку vless://, vmess://, trojan://, ss:// или hy2://.",
+                    "В поле ссылки указан неподдерживаемый формат.\nОчистите поле или вставьте ссылку vless://, vmess://, trojan:// или ss://.",
                     Program.AppName,
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -1155,13 +1445,16 @@ namespace DanyaVPN.Setup
                         {
                             BeginInvoke(new Action(delegate
                             {
-                                _bar.Value = Math.Max(0, Math.Min(100, pct));
+                                int clamped = Math.Max(0, Math.Min(100, pct));
+                                _bar.Value = clamped;
+                                _pctLabel.Text = clamped.ToString() + "%";
                                 _status.Text = msg;
                             }));
                         }
                     });
                 });
                 _status.ForeColor = Accent;
+                _pctLabel.Text = "100%";
                 _closeBtn.Text = "Готово";
                 _closeBtn.Enabled = true;
             }

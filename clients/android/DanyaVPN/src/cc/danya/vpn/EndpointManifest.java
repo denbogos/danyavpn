@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 
 /**
  * Проверка подписанного ECDSA P-256 манифеста endpoint.json и безопасная замена адреса доверенного профиля сервера DanyaVPN.
- * Резервные профили (Рига / Riga / Резерв / Backup) не перезаписываются.
+ * Резервные профили (Резерв / Backup) не перезаписываются.
  * При пустых endpointUrl/endpointPubKey сетевых обращений нет.
  */
 final class EndpointManifest {
@@ -124,7 +124,7 @@ final class EndpointManifest {
             throw new SecurityException("EndpointManifest отключён в публичной сборке");
         }
         String pin = p.getString("realityPbkSha256");
-        if (!HOSTKEY_REALITY_SHA256.equals(pin.toLowerCase(Locale.US))) {
+        if (!Updater.matchesTrustedPin(pin)) {
             throw new SecurityException("Несовпадение realityPbkSha256");
         }
 
@@ -144,7 +144,7 @@ final class EndpointManifest {
     private static boolean hasReserveTag(String text) {
         if (text == null || text.isEmpty()) return false;
         String low = text.toLowerCase(Locale.ROOT);
-        return low.contains("рига") || low.contains("riga") || low.contains("резерв") || low.contains("backup");
+        return low.contains("резерв") || low.contains("backup");
     }
 
     static String rewriteHost(String rawVless, String newHost, int newPort) {

@@ -15,9 +15,9 @@
 [![License](https://img.shields.io/badge/License-GPLv3-3B82F6?style=flat-square)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/denbogos/danyavpn/total?style=flat-square&color=10B981)](https://github.com/denbogos/danyavpn/releases)
 
-**[⬇ Windows Setup (95,1 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-3.5.2-public.exe)** ·
-**[Portable ZIP (95,1 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-3.5.2-public-win-x64.zip)** ·
-**[Android APK (40,6 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-3.5.2-public.apk)** ·
+**[⬇ Windows Setup (95,2 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-3.6.0-public.exe)** ·
+**[Portable ZIP (95,1 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-3.6.0-public-win-x64.zip)** ·
+**[Android APK (40,7 МБ)](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-3.6.0-public.apk)** ·
 **[SHA-256](https://github.com/denbogos/danyavpn/releases/latest/download/SHA256SUMS.txt)**
 
 [Возможности](#возможности) · [Интерфейс](#интерфейс) · [Установка](#быстрый-старт) · [Защита](#защита-и-приватность) · [Сборка](#для-разработчиков)
@@ -89,9 +89,9 @@
 
 | Файл | Платформа | Размер | Назначение |
 | :--- | :--- | :---: | :--- |
-| [`DanyaVPN-Setup-3.5.2-public.exe`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-3.5.2-public.exe) | Windows 10/11 (x64) | 95,1 МБ | Установка с автозапуском без UAC |
-| [`DanyaVPN-Portable-3.5.2-public-win-x64.zip`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-3.5.2-public-win-x64.zip) | Windows 10/11 (x64) | 95,1 МБ | Портативный запуск |
-| [`DanyaVPN-3.5.2-public.apk`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-3.5.2-public.apk) | Android 8+ (`arm64-v8a`) | 40,6 МБ | Смартфоны и планшеты (`CN=DanyaVPN Public`) |
+| [`DanyaVPN-Setup-3.6.0-public.exe`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Setup-3.6.0-public.exe) | Windows 10/11 (x64) | 95,2 МБ | Установка с автозапуском без UAC |
+| [`DanyaVPN-Portable-3.6.0-public-win-x64.zip`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-Portable-3.6.0-public-win-x64.zip) | Windows 10/11 (x64) | 95,1 МБ | Портативный запуск |
+| [`DanyaVPN-3.6.0-public.apk`](https://github.com/denbogos/danyavpn/releases/latest/download/DanyaVPN-3.6.0-public.apk) | Android 8+ (`arm64-v8a`) | 40,7 МБ | Смартфоны и планшеты (`CN=DanyaVPN Public`) |
 
 ---
 
@@ -150,7 +150,7 @@ flowchart LR
 pwsh -File clients\windows\Build-WindowsDist.ps1 -Flavor public -OutDir release-public
 
 # Android: универсальный APK
-pwsh -File clients\android\DanyaVPN\build.ps1 -Flavor public -Out release-public\DanyaVPN-3.5.2-public.apk
+pwsh -File clients\android\DanyaVPN\build.ps1 -Flavor public -Out release-public\DanyaVPN-3.6.0-public.apk
 
 # Автотесты дистрибутива Windows (изолированно в %TEMP%)
 pwsh -File clients\windows\tests\Test-WindowsSetup.ps1 -Flavor public -DistDir release-public

@@ -274,6 +274,9 @@ public partial class MainWindow
         });
         var settings=Make("Настройки",()=>{mini.Close();_app.ShowWindow();OpenDlg("settings");});
         panel.Children.Add(Row("*,10,*",mode,new Border(),settings));
+        var retry = Make("Повторить проверку",()=>_app.Command("check", new JsonObject()));
+        retry.IsVisible=false;
+        panel.Children.Add(retry);
         string? last=null;
         void Update(){
             var s=_state??_app.StateForUi();bool on=s.State=="On";
@@ -282,7 +285,9 @@ public partial class MainWindow
                 power.Content=Icons.Make("power",26,2.1,on?"PwOnIconBrush":"TextBrush");
                 ToolTip.SetTip(power,on?"Отключить VPN":"Подключить VPN");
             }
-            status.Text=StatusText.Text??"DanyaVPN";
+            retry.IsVisible=on && s.Health.State=="Failed";
+            status.Text=retry.IsVisible ? DescribeIssue(s.Health.Detail) : StatusText.Text??"DanyaVPN";
+            status.Foreground=Res(retry.IsVisible?"ErrBrush":"TextBrush");
             var elapsed=on?_app.TickForUi().Uptime:""; sub.Text=(s.Current?.Name??s.ServerLabel)+(string.IsNullOrEmpty(elapsed)?"":"  ·  "+elapsed);
             pin.Content=mini.Topmost?"Закреплено":"Закрепить";pin.Foreground=Res(mini.Topmost?"AccTextBrush":"MutedBrush");
             spark.IsVisible=on && _animationsEnabled && _app.Settings.OrbitMotion && mini.IsVisible && mini.WindowState!=WindowState.Minimized;

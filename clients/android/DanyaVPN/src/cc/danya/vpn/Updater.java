@@ -41,12 +41,20 @@ final class Updater {
         return BuildConfig.IS_PERSONAL && isTrustedHostkey(link);
     }
 
+    static boolean matchesTrustedPin(String candidate) {
+        if (HOSTKEY_REALITY_SHA256.isEmpty() || candidate == null || candidate.isEmpty()) return false;
+        for (String part : HOSTKEY_REALITY_SHA256.split(",")) {
+            if (part.trim().equalsIgnoreCase(candidate)) return true;
+        }
+        return false;
+    }
+
     static boolean isTrustedHostkey(XrayConfig.Link link) {
         if (HOSTKEY_REALITY_SHA256.isEmpty()) return false;
         if (link == null || link.host == null || link.host.isEmpty() || !"vless".equals(link.proto)
                 || !"reality".equals(link.q("security", ""))) return false;
         try {
-            return HOSTKEY_REALITY_SHA256.equals(
+            return matchesTrustedPin(
                     sha256(link.q("pbk", "").getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         } catch (java.security.NoSuchAlgorithmException e) {
             return false;

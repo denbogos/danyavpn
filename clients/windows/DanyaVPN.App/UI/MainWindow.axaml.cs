@@ -762,7 +762,11 @@ public partial class MainWindow : Window
         PwWrap.Width = 232;
         PwWrap.Height = proxyMode ? 125 : 140;
         bool recovery=wait || (on && s.Health.State=="Failed");
-        Orbit.Opacity = recovery ? .94 : on ? 1 : .2;
+        if (!CanAnimate || !_app.Settings.OrbitMotion) Orbit.Transitions=null;
+        else Orbit.Transitions ??= new Transitions { new DoubleTransition {
+            Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(200), Easing=new CubicEaseOut()
+        }};
+        Orbit.Opacity = recovery ? .88 : on ? 1 : .2;
         foreach (var ring in Orbit.Children.OfType<Ellipse>().Take(2))
         {
             if(CanAnimate && _app.Settings.OrbitMotion)
@@ -960,7 +964,7 @@ public partial class MainWindow : Window
     {
         if (!CanAnimate || !_app.Settings.OrbitMotion) light.Transitions=null;
         else light.Transitions ??= new Transitions { new DoubleTransition {
-            Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(280), Easing=new CubicEaseOut()
+            Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(180), Easing=new CubicEaseOut()
         }};
         light.Opacity=active?1:0;
     }
@@ -1038,7 +1042,7 @@ public partial class MainWindow : Window
         {
             if(label==null || unit==null) return;
             label.Text = n<0 ? "—" : n.ToString("0",CultureInfo.InvariantCulture);
-            label.Foreground=Res(active?"AccBrush":n<0?"MutedBrush":"TextBrush");
+            label.Foreground=Res(active?"AccTextBrush":n<0?"MutedBrush":"TextBrush");
             unit.Opacity=n>=0?1:0;
         }
         Value(_latValTb,_latUnitTb,_lastLatTarget>0?_lastLatTarget:-1,_latBusy);
@@ -1112,7 +1116,7 @@ public partial class MainWindow : Window
     {
         if (_themeBtns.Count == 0)
         {
-            (string Key, string Label)[] themes = [("auto", "Авто"), ("dark", "Тёмная"), ("amoled","AMOLED"), ("light", "Светлая")];
+            (string Key, string Label)[] themes = [("auto", "Авто"), ("dark", "Изумруд"), ("amoled","AMOLED"), ("light", "Светлая")];
             for (int i = 0; i < themes.Length; i++)
             {
                 var (k, label) = themes[i];
@@ -1646,9 +1650,9 @@ public partial class MainWindow : Window
             slide.Opacity=0;
             DispatcherTimer.RunOnce(()=>grid.Children.Remove(slide),TimeSpan.FromMilliseconds(240));
         }
-        Reveal(rv.Btn);
+        Reveal(rv.Btn,200);
         int gen = ++rv.FlagPopGen;
-        rv.Flag.RenderTransform = TransformOperations.Parse("scale(1.07)");
+        rv.Flag.RenderTransform = TransformOperations.Parse("scale(1.035)");
         DispatcherTimer.RunOnce(() =>
         {
             if (gen != rv.FlagPopGen) return;
@@ -2073,14 +2077,14 @@ public partial class MainWindow : Window
         });
     }
 
-    void Reveal(Control target)
+    void Reveal(Control target, int durationMs = 160)
     {
         target.Transitions=null;
         if (CanAnimate && _app.Settings.OrbitMotion)
         {
-            target.Opacity=.72;
+            target.Opacity=durationMs>=240 ? .34 : .82;
             target.Transitions=new Transitions { new DoubleTransition {
-                Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(160), Easing=new CubicEaseOut()
+                Property=OpacityProperty, Duration=TimeSpan.FromMilliseconds(durationMs), Easing=new CubicEaseOut()
             }};
         }
         target.Opacity=1;

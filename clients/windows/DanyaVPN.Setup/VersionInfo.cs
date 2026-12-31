@@ -2,6 +2,6 @@ namespace DanyaVPN.Setup
 {
     internal static class BuildInfo
     {
-        public const string AppVersion = "2.5.2";
+        public const string AppVersion = "3.6.0";
     }
 }

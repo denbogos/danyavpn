@@ -411,7 +411,7 @@ public final class MainActivity extends Activity {
                     if(i>=0 && next>=0 && next<groups.size()){
                         viewedGroup=groups.get(next);fillServers();
                         if(effectsAllowed()){
-                            animate().cancel();setAlpha(.78f);setTranslationX(dp(10)*(dx<0?1:-1));
+                            animate().cancel();setAlpha(.88f);setTranslationX(dp(6)*(dx<0?1:-1));
                             animate().translationX(0).alpha(1).setDuration(160).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
                         }
                     }
@@ -571,7 +571,7 @@ public final class MainActivity extends Activity {
             int normal = label.getCurrentTextColor();
             android.animation.ValueAnimator settle = android.animation.ValueAnimator.ofArgb(cAccentText,normal);
             settle.setStartDelay(340);
-            settle.setDuration(440);
+            settle.setDuration(240);
             settle.addUpdateListener(v -> label.setTextColor((int)v.getAnimatedValue()));
             label.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                 public void onViewAttachedToWindow(View v) {
@@ -1199,7 +1199,7 @@ public final class MainActivity extends Activity {
         c.setPadding(dp(12), 0, dp(14), 0);
         c.setBackground(on ? accent(14) : glass(14));
         c.addView(new Ico(this, icon, on ? cAccent : cText, 2f), new LinearLayout.LayoutParams(dp(17), dp(17)));
-        TextView t = text(label, 13.5f, on ? cAccent : cText, fBold);
+        TextView t = text(label, 13.5f, on ? cAccentText : cText, fBold);
         t.setPadding(dp(6), 0, 0, 0);
         c.addView(t);
         c.setContentDescription(label + (on ? ", включено" : ", выключено"));
@@ -1360,7 +1360,7 @@ public final class MainActivity extends Activity {
         boolean failed = on && DanyaVpnService.health == DanyaVpnService.Health.FAILED;
         String testedAt = on && DanyaVpnService.checkedAt > 0
                 ? new SimpleDateFormat("HH:mm", Locale.US).format(new Date(DanyaVpnService.checkedAt)) : "";
-        String diagnostic = failed ? "Проверить связь · Подробнее  ›" : "";
+        String diagnostic = failed ? "Нет связи · Подробнее  ›" : "";
         boolean showSpeedNote = on && !speeding && speedNoteKind == 3;
         String note = !diagnostic.isEmpty() ? diagnostic : !lastCheck.isEmpty() ? lastCheck :
                 on && !probeNote.isEmpty() && !probeNote.startsWith("VPN ·") ? probeNote : showSpeedNote ? speedNote : "";
@@ -1411,7 +1411,7 @@ public final class MainActivity extends Activity {
         syncMeasurementMotion(effectsAllowed());
         String pp = pinging ? "" : lastPingResult;
         pingProgress.setText(pp);
-        pingProgress.setTextColor(pinging ? cAccent : cMuted);
+        pingProgress.setTextColor(pinging ? cAccentText : cMuted);
         pingProgress.setVisibility(pp.isEmpty() ? View.GONE : View.VISIBLE);
         pingVpnHint.setVisibility(pingSawOtherVpn && !pp.isEmpty() ? View.VISIBLE : View.GONE);
 
@@ -1450,7 +1450,7 @@ public final class MainActivity extends Activity {
         }
         float targetX = Math.max(0, lastModeIdx) * segW;
         if (animate && effectsAllowed()) {
-            modeThumb.animate().translationX(targetX).setDuration(160)
+            modeThumb.animate().translationX(targetX).setDuration(180)
                     .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         } else {
             modeThumb.animate().cancel();
@@ -1514,9 +1514,9 @@ public final class MainActivity extends Activity {
         view.animate().cancel();
         boolean ease=effectsAllowed() && view.isShown() && view.length()>0 && !value.equals("—");
         view.setText(value);
-        view.setTranslationY(ease ? dp(2) : 0);
+        view.setTranslationY(0);
         view.setAlpha(ease ? .84f : 1f);
-        if(ease)view.animate().translationY(0).alpha(1).setDuration(125)
+        if(ease)view.animate().translationY(0).alpha(1).setDuration(160)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }
 
@@ -1534,7 +1534,7 @@ public final class MainActivity extends Activity {
             if(!animate){center=end;amount=opacity;invalidateSelf();return;}
             float from=center,start=amount;
             travel=ValueAnimator.ofFloat(0,1);
-            travel.setDuration(next==2?310:180);
+            travel.setDuration(180);
             travel.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
             travel.addUpdateListener(a->{
                 float t=(float)a.getAnimatedValue();
@@ -2091,7 +2091,7 @@ public final class MainActivity extends Activity {
                     v.getParent().requestDisallowInterceptTouchEvent(false);
                     boolean close=action==MotionEvent.ACTION_UP && dy>Math.min(dp(98),panel.getHeight()*.25f);
                     if(!effectsAllowedForSheet()){panel.setTranslationY(0);if(close)d.dismiss();}
-                    else panel.animate().translationY(close?panel.getHeight():0).alpha(1f).setDuration(160)
+                    else panel.animate().translationY(close?panel.getHeight():0).alpha(1f).setDuration(240)
                         .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f))
                         .withEndAction(()->{if(close && d.isShowing())d.dismiss();}).start();
                 }
@@ -2113,7 +2113,7 @@ public final class MainActivity extends Activity {
         if(effectsAllowed())d.setOnShowListener(ignore->{
             View sheetView=d.getWindow().getDecorView();
             sheetView.setTranslationY(dp(14));sheetView.setAlpha(.72f);
-            sheetView.animate().translationY(0f).alpha(1f).setDuration(180)
+            sheetView.animate().translationY(0f).alpha(1f).setDuration(240)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         });
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -2472,7 +2472,7 @@ public final class MainActivity extends Activity {
         if(effectsAllowed())d.setOnShowListener(ignore->{
             View sheetView=d.getWindow().getDecorView();
             sheetView.setTranslationY(dp(14));sheetView.setAlpha(.72f);
-            sheetView.animate().translationY(0f).alpha(1f).setDuration(180)
+            sheetView.animate().translationY(0f).alpha(1f).setDuration(240)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
         });
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -3419,7 +3419,7 @@ public final class MainActivity extends Activity {
 
     private String themeLabel(String theme) {
         switch (theme) {
-            case "dark": return "Глубокий изумруд";
+            case "dark": return "Изумруд";
             case "amoled": return "AMOLED";
             case "light": return "Светлая";
             default: return "Как в телефоне";
@@ -3443,7 +3443,7 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout settingsSection(LinearLayout panel, String title) {
-        TextView heading = text(title, 12.5f, cAccent, fBold);
+        TextView heading = text(title, 12.5f, cAccentText, fBold);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         panel.addView(heading, lp(MATCH, WRAP, 9));
 
@@ -4012,7 +4012,7 @@ public final class MainActivity extends Activity {
             accRgb=warm(accRgb,amber);
             coreRgb=warm(coreRgb,amber);
             int lineRgb = warm(dark ? 0xD2EBE4 : 0x0F6C4E,amber);
-            float breathe = 0.92f + (float) Math.sin(time * 1.7) * 0.08f;
+            float breathe = 0.96f + (float) Math.sin(time * 1.4) * 0.04f;
 
             // 1. Дышащий центральный ореол
             float haloR = glowBaseR * breathe * (0.94f + flash * 0.14f);
@@ -4182,8 +4182,8 @@ public final class MainActivity extends Activity {
         @Override public void setPressed(boolean p) {
             super.setPressed(p);
             if (canMove()) {
-                animate().scaleX(p ? 0.955f : 1f).scaleY(p ? 0.955f : 1f)
-                        .setDuration(p ? 75 : 160)
+                animate().scaleX(p ? 0.974f : 1f).scaleY(p ? 0.974f : 1f)
+                        .setDuration(p ? 100 : 140)
                         .setInterpolator(p ? new android.view.animation.DecelerateInterpolator(2f)
                                 : new android.view.animation.DecelerateInterpolator(1.7f))
                         .start();

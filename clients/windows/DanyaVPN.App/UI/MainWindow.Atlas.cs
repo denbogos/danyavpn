@@ -148,7 +148,7 @@ public partial class MainWindow
     {
         bool changed=AtlasGraph.IsVisible!=open;
         AtlasGraph.IsVisible=open;AtlasButton.IsVisible=!open;
-        if (changed) Reveal(open ? AtlasGraph : AtlasButton);
+        if (changed) Reveal(open ? AtlasGraph : AtlasButton,280);
         if(!open || _receive)_pendingProbe?.Cancel();
         if(!open)return;
         LatencyChoice.Background=Res(_receive?"TileBrush":"SegActiveBgBrush");

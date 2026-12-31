@@ -100,7 +100,7 @@
                              RenderTransformOrigin="0.5,0.5">
                       <Ellipse.Transitions>
                         <Transitions>
-                          <DoubleTransition Property="Opacity" Duration="0:0:0.35" Easing="CubicEaseOut" />
+                          <DoubleTransition Property="Opacity" Duration="0:0:0.24" Easing="CubicEaseOut" />
                         </Transitions>
                       </Ellipse.Transitions>
                     </Ellipse>
@@ -266,7 +266,7 @@
                               IsHitTestVisible="False" RenderTransform="translateX(0px)">
                         <Border.Transitions>
                           <Transitions>
-                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.26" Easing="CubicEaseOut" />
+                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
                           </Transitions>
                         </Border.Transitions>
                       </Border>
@@ -349,7 +349,14 @@
                       <Ellipse Width="350" Height="155" Canvas.Left="28" Canvas.Top="0">
                         <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#4654E8DE" Offset="0"/><GradientStop Color="#0054E8DE" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
                       </Ellipse>
-                      <Image Source="/Assets/Atlas.png" Width="390" Height="168"/>
+                      <Image Source="/Assets/Atlas.png" Width="390" Height="168" Opacity="{DynamicResource AtlasOpacity}">
+                        <Image.OpacityMask>
+                          <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                            <GradientStop Color="#00FFFFFF" Offset="0"/>
+                            <GradientStop Color="#FFFFFFFF" Offset="0.22"/>
+                          </LinearGradientBrush>
+                        </Image.OpacityMask>
+                      </Image>
                       <Path x:Name="AtlasGlow" StrokeThickness="7" Stroke="#2550FFCB" IsVisible="False"/><Path x:Name="AtlasArc" StrokeThickness="1.9" Stroke="#9DF8DD"/>
                       <Border x:Name="AtlasLight" Background="White" Width="6" Height="6" CornerRadius="3" BoxShadow="0 0 10 4 #BE62FFE1"/>
                       <Border x:Name="AtlasOrigin" Canvas.Left="255" Canvas.Top="81.5" CornerRadius="8" Background="#B1DCFF" BorderBrush="#5489B1" BorderThickness="4" Width="14" Height="14"/>
@@ -647,7 +654,7 @@
                               IsHitTestVisible="False" RenderTransform="translateX(0px)">
                         <Border.Transitions>
                           <Transitions>
-                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.26" Easing="CubicEaseOut" />
+                            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
                           </Transitions>
                         </Border.Transitions>
                       </Border>
