@@ -28,6 +28,34 @@ public sealed class VpnService : IDisposable
     readonly SynchronizationContext _ui;
     static readonly int[] RetryDelays = [15, 30, 60, 120, 180];
     Process? _xray;
+    Microsoft.Win32.SafeHandles.SafeFileHandle? _coreJob;
+
+    // Xray reads the profile from stdin only after assignment. A failed
+    // assignment cannot leave a configured tunnel without its WFP owner.
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle OwnCore(Process child)
+    {
+        var job = CreateJobObjectW(IntPtr.Zero, null);
+        try
+        {
+            if (job.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            var limits = new JobLimits { Flags = 0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if (!SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf<JobLimits>()) ||
+                !AssignProcessToJobObject(job, child.SafeHandle))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            return job;
+        }
+        catch { job.Dispose(); throw; }
+    }
+
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, Windows x64 only.
+    [StructLayout(LayoutKind.Explicit, Size = 144)]
+    struct JobLimits { [FieldOffset(16)] public uint Flags; }
+    [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true, CharSet = CharSet.Unicode)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateJobObjectW(IntPtr attributes, string? name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetInformationJobObject(Microsoft.Win32.SafeHandles.SafeFileHandle job, int type, ref JobLimits limits, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool AssignProcessToJobObject(Microsoft.Win32.SafeHandles.SafeFileHandle job, Microsoft.Win32.SafeHandles.SafeProcessHandle process);
     DnsLeakGuard? _dnsGuard;
     int _connectionGeneration;
     bool _stopping;
@@ -269,8 +297,9 @@ public sealed class VpnService : IDisposable
             p.ErrorDataReceived += (_, e) => Log(e.Data);
             p.Exited += (_, _) => _ui.Post(_ => { if (!_disposed) OnExited(p); }, null);
             p.Start();
-            p.BeginOutputReadLine(); p.BeginErrorReadLine();
             _xray = p;
+            _coreJob = OwnCore(p);
+            p.BeginOutputReadLine(); p.BeginErrorReadLine();
             if (usePipe)
             {
                 using var input = p.StandardInput;
@@ -471,6 +500,8 @@ public sealed class VpnService : IDisposable
     void OnExited(Process p)
     {
         if (p != _xray) return;
+        _coreJob?.Dispose();
+        _coreJob = null;
         _xray = null; Since = null;
         if (!_stopping && _s.KillSwitch && TestSocksPort == 0)
         {
@@ -517,6 +548,8 @@ public sealed class VpnService : IDisposable
         ++_connectionGeneration;
         ResetHealth();
         var p = _xray;
+        _coreJob?.Dispose();
+        _coreJob = null;
         try { if (p is not null && !p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }
         try { if (File.Exists(ConfigPath)) File.Delete(ConfigPath); } catch { }
         if (keepKillSwitch && _s.KillSwitch && TestSocksPort == 0)
@@ -534,7 +567,7 @@ public sealed class VpnService : IDisposable
 
     void ApplyDnsGuard(int tunIndex, string xrayExePath)
     {
-        var next = DnsLeakGuard.Start(tunIndex, _s.BlockIpv6, _s.KillSwitch, xrayExePath);
+        var next = DnsLeakGuard.Start(tunIndex, _s.BlockIpv6, _s.KillSwitch, xrayExePath, _s.QBitDirect);
         var prev = _dnsGuard;
         _dnsGuard = next;
         prev?.Dispose();

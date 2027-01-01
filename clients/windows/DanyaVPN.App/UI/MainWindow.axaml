@@ -586,6 +586,19 @@
                   </Grid>
                 </Button>
                 <Border Height="1" Background="{DynamicResource LineBrush}" />
+                <Button Classes="setRowBtn" Click="OnQBitClick">
+                  <Grid ColumnDefinitions="*,14,Auto">
+                    <StackPanel Grid.Column="0" Spacing="3">
+                      <TextBlock Text="qBittorrent напрямую" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                      <TextBlock Text="Для установки в Program Files выберите Ethernet или Wi-Fi в qBittorrent. Участники увидят ваш IP. Без прямого маршрута и для Portable со штатным именем сеть закрыта. Выключите, чтобы запретить оба варианта."
+                                 FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Border Grid.Column="2" x:Name="TgQBit" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12"
+                            Background="{DynamicResource ToggleOffBrush}" VerticalAlignment="Center">
+                      <Ellipse x:Name="TgQBitKnob" Classes="toggleKnob" Width="18" Height="18" Fill="White" />
+                    </Border>
+                  </Grid>
+                </Button>
                 <Button Classes="setRowBtn" Click="OnKillSwitchClick">
                   <Grid ColumnDefinitions="*,14,Auto">
                     <StackPanel Grid.Column="0" Spacing="3">

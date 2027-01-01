@@ -921,6 +921,7 @@ public partial class MainWindow : Window
         // Диалоги
         SetToggle(TgIpv6, TgIpv6Knob, s.BlockIpv6);
         SetToggle(TgKs, TgKsKnob, s.KillSwitch);
+        SetToggle(TgQBit, TgQBitKnob, _app.Settings.QBitDirect);
         SetToggle(TgAuto, TgAutoKnob, s.Autostart);
         SetToggle(TgUpdates, TgUpdatesKnob, s.Updates.Auto);
 
@@ -2229,6 +2230,7 @@ public partial class MainWindow : Window
     void OnBlockIpv6Click(object? s, RoutedEventArgs e) => _app.Command("blockIpv6");
 
     void OnKillSwitchClick(object? s, RoutedEventArgs e) => _app.Command("killSwitch");
+    void OnQBitClick(object? s, RoutedEventArgs e) => _app.Command("qBitDirect");
     void OnAutostartClick(object? s, RoutedEventArgs e) => _app.Command("autostart");
     void OnAutoUpdatesClick(object? s, RoutedEventArgs e) => _app.Command("autoUpdates");
     void OnOtaCheckClick(object? s, RoutedEventArgs e) => _app.Command("checkUpdate");

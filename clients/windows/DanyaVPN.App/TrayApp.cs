@@ -618,6 +618,12 @@ public sealed class TrayApp : IDisposable
             }
             case "blockIpv6": Settings.BlockIpv6 = !Settings.BlockIpv6; Settings.Save(); _window.Toast(Settings.BlockIpv6 ? "Блокировка IPv6 включена" : "Блокировка IPv6 выключена"); Vpn.Reconnect(); break;
             case "killSwitch": Settings.KillSwitch = !Settings.KillSwitch; Settings.Save(); _window.Toast(Settings.KillSwitch ? "Kill Switch включён" : "Kill Switch выключен"); Vpn.Reconnect(); break;
+            case "qBitDirect":
+                Settings.QBitDirect = !Settings.QBitDirect;
+                Settings.Save();
+                _window.Toast(Settings.QBitDirect ? "qBittorrent: прямой IPv4 раскрывает ваш IP" : "qBittorrent заблокирован при работе VPN");
+                Vpn.Reconnect();
+                break;
             case "updateGeo":
             {
                 if (BuildConfig.IsPersonal) { _window.Toast("Базы обновляются через «Проверить обновления»"); break; }

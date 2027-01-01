@@ -67,6 +67,7 @@ public sealed class AppSettings
     public bool BlockIpv6 { get; set; } = true;
     /// <summary>Kill Switch: блокировать трафик вне VPN/LAN при обрыве или переподключении (по умолчанию включён).</summary>
     public bool KillSwitch { get; set; } = true;
+    public bool QBitDirect { get; set; } = true;
     public string GeoVersion { get; set; } = "";
     public long GeoUpdatedAt { get; set; }
     /// <summary>Токен удалённого агента ПК для /v1/pc/heartbeat (в JSON хранится под DPAPI CurrentUser).</summary>

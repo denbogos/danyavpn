@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace DanyaVPN;
@@ -10,9 +13,9 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
     const uint RpcAuthWinnt = 10;
     const uint FwpUint8 = 1, FwpUint16 = 2, FwpUint32 = 3, FwpUint64 = 4, FwpByteBlobType = 12;
     const uint FwpV4AddrMask = 0x100, FwpV6AddrMask = 0x101;
-    const uint MatchEqual = 0, MatchFlagsNoneSet = 8, MatchNotEqual = 10;
+    const uint MatchEqual = 0, MatchFlagsNoneSet = 8, MatchNotEqual = 10, MatchPrefix = 11;
     const uint IsLoopback = 1, ActionBlock = 0x1001, ActionPermit = 0x1002;
-    const byte WeightPermit = 15, WeightBlock = 10;
+    const byte WeightDirect = 15, WeightAppBlock = 14, WeightPermit = 13, WeightBlock = 10;
 
     static readonly Guid TransportV4 = new("09e61aea-d214-46e2-9b21-b26b0b2f28c8");
     static readonly Guid TransportV6 = new("e1735bde-013f-4655-b351-a49e15762df0");
@@ -31,7 +34,7 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
     public static DnsLeakGuard Start(int tunIndex) =>
         Start(tunIndex, blockIpv6: true, killSwitch: false, xrayExePath: null);
 
-    public static DnsLeakGuard Start(int tunIndex, bool blockIpv6 = true, bool killSwitch = false, string? xrayExePath = null)
+    public static DnsLeakGuard Start(int tunIndex, bool blockIpv6 = true, bool killSwitch = false, string? xrayExePath = null, bool qBitDirect = true)
     {
         if (tunIndex < 0) throw new ArgumentOutOfRangeException(nameof(tunIndex));
         var session = new Session { Flags = DynamicSession, TransactionTimeout = 3000 };
@@ -88,6 +91,7 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
                 }
             }
 
+            engine.AddQBitPolicy(sublayerKey, tunIndex, qBitDirect);
             Check(FwpmTransactionCommit0(engine), "включить фильтры");
             return engine;
         }
@@ -99,6 +103,95 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
         finally
         {
             if (appId != IntPtr.Zero) FwpmFreeMemory0(ref appId);
+        }
+    }
+
+    internal static IEnumerable<ulong> PhysicalRoutes(int excludedIndex)
+    {
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up ||
+                nic.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211))
+                continue;
+            ulong luid;
+            try
+            {
+                var props = nic.GetIPProperties();
+                var ip = props.GetIPv4Properties();
+                if (ip is null || ip.Index == excludedIndex ||
+                    !props.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        !g.Address.Equals(System.Net.IPAddress.Any))) continue;
+                // Wintun and other software adapters can also report Ethernet.
+                using var key = Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\" + nic.Id + @"\Connection");
+                var bus = (key?.GetValue("PnpInstanceID") as string)?.Split('\\')[0].ToUpperInvariant();
+                if (bus is not ("PCI" or "USB") ||
+                    ConvertInterfaceIndexToLuid((uint)ip.Index, out luid) != 0 || luid == 0) continue;
+            }
+            catch (Exception e) when (e is NetworkInformationException or IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+            yield return luid;
+        }
+    }
+
+    // ALE_APP_ID is a lower-case UTF-16 device path, including its terminating NUL.
+    // WFP compares FWP_MATCH_PREFIX byte blobs from the end. Use this only to deny.
+    // A user-writeable path must never acquire a Kill Switch exception by name.
+    void DenyClientName(Guid sublayer, string exe)
+    {
+        var suffix = "\\" + exe;
+        var data = Marshal.StringToHGlobalUni(suffix);
+        IntPtr blob = IntPtr.Zero;
+        try
+        {
+            blob = Marshal.AllocHGlobal(Marshal.SizeOf<Blob>());
+            Marshal.StructureToPtr(new Blob { Size = checked((uint)(suffix.Length + 1) * 2), Data = data }, blob, false);
+            var app = new Condition(AleAppId, MatchPrefix, FwpByteBlobType, (UIntPtr)blob.ToInt64());
+            foreach (var layer in new[] { AleAuthConnectV4, AleAuthConnectV6 })
+                AddFilter(sublayer, layer, "DanyaVPN · " + exe + " deny", ActionBlock, WeightAppBlock, [app]);
+        }
+        finally
+        {
+            if (blob != IntPtr.Zero) Marshal.FreeHGlobal(blob);
+            Marshal.FreeHGlobal(data);
+        }
+    }
+
+    void AddQBitPolicy(Guid sublayer, int tunIndex, bool direct)
+    {
+        DenyClientName(sublayer, "qbittorrent.exe");
+        DenyClientName(sublayer, "qbittorrent-nox.exe");
+        DenyClientName(sublayer, "qbittorrentportable.exe");
+        var roots = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
+            .Select(folder => Environment.GetFolderPath(folder)).Where(Path.IsPathFullyQualified)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in roots)
+        {
+            var path = Path.Combine(root, "qBittorrent", "qbittorrent.exe");
+            if (!File.Exists(path)) continue;
+            bool trustedLocation = (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0 &&
+                (File.GetAttributes(Path.GetDirectoryName(path)!) & FileAttributes.ReparsePoint) == 0;
+            Check(FwpmGetAppIdFromFileName0(path, out var id), "определить путь qBittorrent");
+            var allocs = new List<IntPtr>();
+            try
+            {
+                var app = new Condition(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)id.ToInt64());
+                // Default deny, even before Wintun exists and when Kill Switch is off.
+                foreach (var layer in new[] { AleAuthConnectV4, AleAuthConnectV6 })
+                    AddFilter(sublayer, layer, "DanyaVPN · qBittorrent deny", ActionBlock, WeightAppBlock, [app]);
+                if (!direct || !trustedLocation) continue;
+                foreach (var luid in PhysicalRoutes(tunIndex))
+                    AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · qBittorrent direct IPv4",
+                        ActionPermit, WeightDirect, [app, new(IpLocalInterface, MatchEqual, FwpUint64,
+                            (UIntPtr)AllocUInt64(luid, allocs).ToInt64())]);
+            }
+            finally
+            {
+                foreach (var p in allocs) Marshal.FreeHGlobal(p);
+                FwpmFreeMemory0(ref id);
+            }
         }
     }
 
