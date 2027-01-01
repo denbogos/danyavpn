@@ -590,7 +590,9 @@
                   <Grid ColumnDefinitions="*,14,Auto">
                     <StackPanel Grid.Column="0" Spacing="3">
                       <TextBlock Text="qBittorrent напрямую" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
-                      <TextBlock Text="Для установки в Program Files выберите Ethernet или Wi-Fi в qBittorrent. Участники увидят ваш IP. Без прямого маршрута и для Portable со штатным именем сеть закрыта. Выключите, чтобы запретить оба варианта."
+                      <TextBlock Name="QBitStatusText" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccTextBrush}" TextWrapping="Wrap" />
+                      <TextBlock Text="Выберите Ethernet или Wi-Fi в qBittorrent. Пиры увидят ваш IP. Portable блокируется."
+                                 ToolTip.Tip="Прямой IPv4 доступен только для стандартной установки в Program Files. Выключите, чтобы запретить соединения qBittorrent при работающем VPN."
                                  FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                     <Border Grid.Column="2" x:Name="TgQBit" Classes="toggleTrack" Width="42" Height="24" CornerRadius="12"
@@ -599,6 +601,7 @@
                     </Border>
                   </Grid>
                 </Button>
+                <Border Height="1" Background="{DynamicResource LineBrush}" />
                 <Button Classes="setRowBtn" Click="OnKillSwitchClick">
                   <Grid ColumnDefinitions="*,14,Auto">
                     <StackPanel Grid.Column="0" Spacing="3">

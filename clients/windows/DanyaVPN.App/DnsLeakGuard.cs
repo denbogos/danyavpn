@@ -30,6 +30,8 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
     static readonly Guid Flags = new("632ce23b-5167-435c-86d7-e903684aa80c");
 
     private DnsLeakGuard() : base(true) { }
+    internal bool QBitInstalled { get; private set; }
+    internal bool QBitAllowed { get; private set; }
 
     public static DnsLeakGuard Start(int tunIndex) =>
         Start(tunIndex, blockIpv6: true, killSwitch: false, xrayExePath: null);
@@ -171,6 +173,7 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
         {
             var path = Path.Combine(root, "qBittorrent", "qbittorrent.exe");
             if (!File.Exists(path)) continue;
+            QBitInstalled = true;
             bool trustedLocation = (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0 &&
                 (File.GetAttributes(Path.GetDirectoryName(path)!) & FileAttributes.ReparsePoint) == 0;
             Check(FwpmGetAppIdFromFileName0(path, out var id), "определить путь qBittorrent");
@@ -183,9 +186,12 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
                     AddFilter(sublayer, layer, "DanyaVPN · qBittorrent deny", ActionBlock, WeightAppBlock, [app]);
                 if (!direct || !trustedLocation) continue;
                 foreach (var luid in PhysicalRoutes(tunIndex))
+                {
                     AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · qBittorrent direct IPv4",
                         ActionPermit, WeightDirect, [app, new(IpLocalInterface, MatchEqual, FwpUint64,
                             (UIntPtr)AllocUInt64(luid, allocs).ToInt64())]);
+                    QBitAllowed = true;
+                }
             }
             finally
             {

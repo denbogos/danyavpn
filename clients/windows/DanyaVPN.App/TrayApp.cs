@@ -620,9 +620,14 @@ public sealed class TrayApp : IDisposable
             case "killSwitch": Settings.KillSwitch = !Settings.KillSwitch; Settings.Save(); _window.Toast(Settings.KillSwitch ? "Kill Switch включён" : "Kill Switch выключен"); Vpn.Reconnect(); break;
             case "qBitDirect":
                 Settings.QBitDirect = !Settings.QBitDirect;
+                if (!Vpn.RefreshProtection())
+                {
+                    Settings.QBitDirect = !Settings.QBitDirect;
+                    _window.Toast("Не удалось применить изменение. Сохранены прежние правила.");
+                    break;
+                }
                 Settings.Save();
-                _window.Toast(Settings.QBitDirect ? "qBittorrent: прямой IPv4 раскрывает ваш IP" : "qBittorrent заблокирован при работе VPN");
-                Vpn.Reconnect();
+                _window.Toast(Vpn.State == VpnState.On ? Vpn.QBitStatus : "Настройка сохранена");
                 break;
             case "updateGeo":
             {

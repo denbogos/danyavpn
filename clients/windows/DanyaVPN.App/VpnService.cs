@@ -57,6 +57,14 @@ public sealed class VpnService : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool AssignProcessToJobObject(Microsoft.Win32.SafeHandles.SafeFileHandle job, Microsoft.Win32.SafeHandles.SafeProcessHandle process);
     DnsLeakGuard? _dnsGuard;
+    bool _guardRefreshFailed;
+    internal string QBitStatus => TestSocksPort != 0 ? "Тестовый режим" :
+        _guardRefreshFailed ? "Действуют прежние правила" :
+        State == VpnState.Connecting ? "Подключение…" :
+        _dnsGuard == null ? "Правила не активны" :
+        !_s.QBitDirect ? "Заблокировано" :
+        !_dnsGuard.QBitInstalled ? "Нет стандартной установки" :
+        _dnsGuard.QBitAllowed ? "Прямой IPv4 разрешён" : "Нет разрешённого маршрута";
     int _connectionGeneration;
     bool _stopping;
     int _restarts;
@@ -116,6 +124,7 @@ public sealed class VpnService : IDisposable
         _networkDebounce.Tick += (_, _) =>
         {
             _networkDebounce.Stop();
+            if (State == VpnState.On && TestSocksPort == 0) RefreshProtection();
             StartHealthCheck();
         };
         _watchdog.Tick += (_, _) => _ = RunWatchdogTick();
@@ -541,7 +550,7 @@ public sealed class VpnService : IDisposable
         StopCore(keepKillSwitch: false);
     }
 
-    void StopCore(bool keepKillSwitch = false)
+    void StopCore(bool keepKillSwitch = false, bool waitForExit = true)
     {
         Recovering = false;
         _stopping = true;
@@ -550,7 +559,7 @@ public sealed class VpnService : IDisposable
         var p = _xray;
         _coreJob?.Dispose();
         _coreJob = null;
-        try { if (p is not null && !p.HasExited) { p.Kill(); p.WaitForExit(3000); } } catch { }
+        try { if (p is not null && !p.HasExited) { p.Kill(); if (waitForExit) p.WaitForExit(3000); } } catch { }
         try { if (File.Exists(ConfigPath)) File.Delete(ConfigPath); } catch { }
         if (keepKillSwitch && _s.KillSwitch && TestSocksPort == 0)
         {
@@ -570,23 +579,60 @@ public sealed class VpnService : IDisposable
         var next = DnsLeakGuard.Start(tunIndex, _s.BlockIpv6, _s.KillSwitch, xrayExePath, _s.QBitDirect);
         var prev = _dnsGuard;
         _dnsGuard = next;
+        _guardRefreshFailed = false;
         prev?.Dispose();
+    }
+
+    // Install the replacement before releasing the old WFP session.
+    // Never use the pre-TUN rule set to replace an active tunnel on lookup failure.
+    internal bool RefreshProtection()
+    {
+        if (_disposed || TestSocksPort != 0 || _dnsGuard == null) return true;
+        try
+        {
+            int index = 0;
+            if (State == VpnState.On)
+                index = Tun()?.GetIPProperties().GetIPv4Properties()?.Index
+                    ?? throw new InvalidOperationException("Нет индекса активного адаптера");
+            ApplyDnsGuard(index, Path.Combine(CoreDir, "xray.exe"));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _guardRefreshFailed = true;
+            Log("Не удалось обновить правила сети: " + ex.Message);
+            return false;
+        }
+        finally { Changed?.Invoke(); }
     }
 
     Task RecoverAfterNetworkChange() => RecoverTunnel("Сеть изменилась. Переподключаю VPN…");
 
     async Task RecoverTunnel(string message)
     {
-        StopCore(keepKillSwitch: true);
+        var previous = _xray;
+        StopCore(keepKillSwitch: true, waitForExit: false);
         int generation = _connectionGeneration;
         Recovering = true;
         Set(VpnState.Connecting, message);
+        if (previous != null)
+        {
+            try { await previous.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (InvalidOperationException) { }
+            catch (TimeoutException)
+            {
+                if (!_disposed && generation == _connectionGeneration)
+                    Set(VpnState.Error, "Ядро не остановилось. Повторите подключение.");
+                return;
+            }
+        }
         await Task.Delay(500);
         if (!_disposed && generation == _connectionGeneration) await StartCore();
     }
 
     void ReleaseDnsGuard()
     {
+        _guardRefreshFailed = false;
         _dnsGuard?.Dispose();
         _dnsGuard = null;
     }
@@ -597,9 +643,8 @@ public sealed class VpnService : IDisposable
         if (State is not (VpnState.On or VpnState.Connecting)) { _ui.Post(_ => Changed?.Invoke(), null); return; }
         _networkRecovery.Reset();
         _plan.reset();
-        StopCore(keepKillSwitch: true);
-        Thread.Sleep(500);
-        Connect();
+        _restarts = 0;
+        _ = RecoverTunnel("Применяю настройки…");
     }
 
     static NetworkInterface? Tun() =>

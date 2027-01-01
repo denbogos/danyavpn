@@ -77,6 +77,8 @@ foreach(bool portable in new[]{false,true}) {
  foreach(var x in new[]{(0,true),(ix(tun),true),(ix(nic),true),(ix(tun),false),(0,true)}) {
     var current=DnsLeakGuard.Start(x.Item1,false,false,null,x.Item2);
     old?.Dispose();old=current;
+    if(current.QBitAllowed!=(!portable&&x.Item2&&x.Item1!=ix(nic)) || current.QBitInstalled==portable)
+        throw new Exception("Displayed rule state disagrees with expected policy");
     if(delivered())throw new Exception("existing UDP flow delivered");
     Run($"portable={portable} idx={x.Item1} direct={x.Item2}",!portable&&x.Item2&&x.Item1!=ix(nic),false);
  }

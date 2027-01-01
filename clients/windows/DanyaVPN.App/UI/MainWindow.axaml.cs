@@ -922,6 +922,7 @@ public partial class MainWindow : Window
         SetToggle(TgIpv6, TgIpv6Knob, s.BlockIpv6);
         SetToggle(TgKs, TgKsKnob, s.KillSwitch);
         SetToggle(TgQBit, TgQBitKnob, _app.Settings.QBitDirect);
+        QBitStatusText.Text = _app.Vpn.QBitStatus;
         SetToggle(TgAuto, TgAutoKnob, s.Autostart);
         SetToggle(TgUpdates, TgUpdatesKnob, s.Updates.Auto);
 
