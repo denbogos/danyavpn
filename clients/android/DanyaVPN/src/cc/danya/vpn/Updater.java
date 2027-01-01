@@ -87,8 +87,9 @@ final class Updater {
             try {
                 result = check(c);
             } catch (Exception e) {
-                Log.w(TAG, "обновление: " + e);
-                result = new CheckResult("Не удалось проверить обновления (" + e.getClass().getSimpleName() + ")", false);
+                Log.w(TAG, "обновление: " + e.getClass().getSimpleName());
+                String detail = e instanceof GeoUpdater.Failure ? e.getMessage() : GeoUpdater.reason(e);
+                result = new CheckResult("Не удалось проверить обновления. " + detail, false);
             } finally {
                 CHECK.finish(result.message, result.announceAutomatically);
                 for (Runnable r : DanyaVpnService.listeners) new android.os.Handler(android.os.Looper.getMainLooper()).post(r);
@@ -141,8 +142,10 @@ final class Updater {
                     String path = asset == null ? f : asset.getString("file");
                     String want = asset == null ? v.optString(kind + "_sha256", "") : asset.getString("sha256");
                     if (!want.matches("[0-9a-fA-F]{64}")) throw new SecurityException("нет SHA-256 " + f);
-                    String got = download(session, path, new File(pair, f), 64L * 1024 * 1024);
-                    if (!want.equalsIgnoreCase(got)) throw new SecurityException("контрольная сумма " + f);
+                    String got;
+                    try { got = download(session, path, new File(pair, f), GeoUpdater.limit(f)); }
+                    catch (Exception e) { throw new GeoUpdater.Failure("Загрузка " + f, e); }
+                    if (!want.equalsIgnoreCase(got)) throw new GeoUpdater.Failure("Проверка SHA-256 " + f, new SecurityException());
                 }
                 requireActive(session);
                 GeoStore.activate(geoRoot, pair, "server-" + geo);
@@ -317,12 +320,24 @@ final class Updater {
     private static CheckResult checkPublic(Context c) throws Exception {
         Prefs p = new Prefs(c);
         boolean geoChanged = false;
+        String geoIssue = null;
         try {
             geoChanged = GeoUpdater.update(c);
         } catch (Exception e) {
-            Log.w(TAG, "geo update: " + e);
+            geoIssue = e instanceof GeoUpdater.Failure ? e.getMessage() : "Проверка баз уже идёт";
         }
         try {
+            CheckResult app = checkPublicApk(c, p, geoChanged);
+            return geoIssue == null ? app : new CheckResult("Не удалось обновить базы. " + geoIssue + " " + app.message, app.announceAutomatically);
+        } catch (Exception e) {
+            if (geoIssue == null) throw e;
+            return new CheckResult("Не удалось обновить базы. " + geoIssue + " Версия приложения не проверена.", false);
+        } finally {
+            if (geoChanged) DanyaVpnService.restartIfRunning(c);
+        }
+    }
+
+    private static CheckResult checkPublicApk(Context c, Prefs p, boolean geoChanged) throws Exception {
             if (BuildConfig.GITHUB_REPO.isEmpty()) {
                 return new CheckResult(geoChanged ? "Базы маршрутизации обновлены" : "Канал обновлений не настроен", geoChanged);
             }
@@ -435,9 +450,6 @@ final class Updater {
         p.pendingUpdate(latest);
         notifyUpdate(c, latest);
         return new CheckResult("Есть обновление " + latest, true);
-        } finally {
-            if (geoChanged) DanyaVpnService.restartIfRunning(c);
-        }
     }
 
     private static HttpURLConnection openHttpsFollowRedirects(String urlStr, int connectMs, int readMs, String accept) throws Exception {

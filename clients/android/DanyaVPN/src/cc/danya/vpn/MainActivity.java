@@ -238,10 +238,26 @@ public final class MainActivity extends Activity {
         importConfirmation.show();
     }
 
+    private boolean listReleased;
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (foreground || level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                || serverBox == null || listReleased) return;
+        // The traffic row would otherwise retain the entire detached card via its parent.
+        if (trafficRow != null && trafficRow.getParent() instanceof ViewGroup)
+            ((ViewGroup) trafficRow.getParent()).removeView(trafficRow);
+        serverBox.removeAllViews();
+        serverBox.setTag(null);
+        listReleased = true;
+    }
+
     @Override protected void onResume() {
         super.onResume();
         AutoStart.restore(this,true);
         foreground=true;
+        boolean rebuildList = listReleased;
+        listReleased = false;
         updateMotionPolicy();
         DanyaVpnService.listeners.add(refresh);
         if (power != null) power.setVisible(true);
@@ -253,6 +269,10 @@ public final class MainActivity extends Activity {
         if (!pinging && sortSnapshot != null) { sortSnapshot = null; lastPingResult = lastPingResult.replace(" · нажмите, чтобы упорядочить", ""); fillServers(); }
         if (metricsExpanded && !speeding) collapseMetrics(false);
         render();
+        if (rebuildList && scroll != null) {
+            int restoreY = scrollY;
+            scroll.post(() -> { if (foreground && scroll != null) scroll.scrollTo(0, restoreY); });
+        }
         ui.post(tick);
         Subscriptions.refreshStaleAsync(this, this::fillServers);
     }
@@ -1366,9 +1386,13 @@ public final class MainActivity extends Activity {
                 on && !probeNote.isEmpty() && !probeNote.startsWith("VPN ·") ? probeNote : showSpeedNote ? speedNote : "";
         if(on && speeding && diagnostic.isEmpty()) note = queuedLatency ? "Пинг после замера · Стоп" : "";
         checkLine.setText(note);
-        checkLine.setOnClickListener(failed ? v -> connectionDetails() : speeding ? v -> { stopSpeed(); render(); } : null);
-        checkLine.setClickable(speeding || failed);
-        checkLine.setMinHeight(speeding || failed ? dp(44) : 0);
+        boolean retryUpdate = !failed && !speeding && note.equals(lastCheck)
+                && (note.startsWith("Не удалось проверить обновления") || note.startsWith("Не удалось обновить базы"));
+        if (retryUpdate) checkLine.setText("Ошибка обновления · Подробнее  ›");
+        checkLine.setOnClickListener(failed ? v -> connectionDetails() : speeding ? v -> { stopSpeed(); render(); }
+                : retryUpdate ? v -> updateError(lastCheck, false) : null);
+        checkLine.setClickable(speeding || failed || retryUpdate);
+        checkLine.setMinHeight(speeding || failed || retryUpdate ? dp(44) : 0);
         checkLine.setTextColor((!lastCheck.isEmpty() ? lastCheckKind == 3 : failed || speedNoteKind == 3) ? cErr : cMuted);
         checkLine.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
 
@@ -1769,7 +1793,7 @@ public final class MainActivity extends Activity {
 
     /** Группы серверов: «DanyaVPN» (наши) и по одной на подписку. Каждая — карточка-спойлер. */
     private void fillServers() {
-        if (serverBox == null) return;
+        if (serverBox == null || listReleased) return;
         serverBox.removeAllViews();
         if (trafficRow.getParent() instanceof ViewGroup) ((ViewGroup) trafficRow.getParent()).removeView(trafficRow);
         List<String> groups = new ArrayList<>(prefs.groupOrder());
@@ -3380,6 +3404,20 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
+    private void updateError(String message, boolean geoOnly) {
+        if (!foreground || isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this).setTitle(geoOnly ? "Базы маршрутизации" : "Обновления")
+                .setMessage(message)
+                .setPositiveButton("Повторить", (d, w) -> {
+                    if (geoOnly) refreshGeoNow();
+                    else {
+                        showCheck("Проверяю обновления…", 0);
+                        Updater.checkAsync(this, true);
+                    }
+                })
+                .setNegativeButton("Закрыть", null).show();
+    }
+
     private void refreshGeoNow() {
         if (BuildConfig.IS_PERSONAL) return;
         Toast.makeText(this, "Проверяю базы маршрутизации…", Toast.LENGTH_SHORT).show();
@@ -3391,8 +3429,11 @@ public final class MainActivity extends Activity {
                     if (updated) DanyaVpnService.restartIfRunning(this);
                 });
             } catch (Exception e) {
-                final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                ui.post(() -> Toast.makeText(this, "Ошибка: " + msg, Toast.LENGTH_LONG).show());
+                if (e instanceof GeoUpdater.Failure) {
+                    ui.post(() -> updateError(e.getMessage() + "\nТекущие базы сохранены.", true));
+                } else {
+                    ui.post(() -> Toast.makeText(this, "Проверка баз уже идёт", Toast.LENGTH_SHORT).show());
+                }
             }
         }, "danya-geo-upd").start();
     }
@@ -3527,21 +3568,31 @@ public final class MainActivity extends Activity {
         catch (Exception e) { Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show(); }
     }
 
+    private void openBatteryAppInfo() {
+        try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); }
+        catch (RuntimeException unavailable) { Toast.makeText(this, "Откройте настройки DanyaVPN вручную", Toast.LENGTH_LONG).show(); }
+    }
+
     private void batteryWhitelist() {
         PowerManager pm = getSystemService(PowerManager.class);
-        if (pm.isIgnoringBatteryOptimizations(getPackageName())) {
-            Toast.makeText(this, "Уже без ограничений", Toast.LENGTH_SHORT).show();
-            return;
+        boolean unrestricted = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        String brand = (android.os.Build.MANUFACTURER + " " + android.os.Build.BRAND).toLowerCase(java.util.Locale.ROOT);
+        String help = unrestricted ? "Android уже разрешает работу без оптимизации батареи."
+                : "Если VPN отключается при блокировке экрана, разрешите DanyaVPN работу в фоне. Это может увеличить расход батареи.";
+        if (brand.contains("huawei") || brand.contains("honor")) {
+            help += "\n\nЕсли VPN всё ещё прерывается, найдите в настройках «Запуск приложений». Для DanyaVPN выберите ручное управление и разрешите работу в фоновом режиме. Названия зависят от версии системы.";
+        } else if (brand.contains("vivo") || brand.contains("iqoo")) {
+            help += "\n\nНа vivo проверьте раздел «О приложении» → «Батарея» → «Без ограничений».";
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Работа в фоне")
-                .setMessage("Разрешите DanyaVPN работу без ограничений батареи, чтобы система не обрывала VPN при выключенном экране.\n\nНа vivo / OriginOS дополнительно откройте «О приложении» → «Батарея» → выберите «Без ограничений» / «Высокое энергопотребление в фоне».")
-                .setPositiveButton("Настроить", (d, w) -> {
-                    try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
-                    catch (Exception e) { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
-                })
-                .setNeutralButton("О приложении", (d, w) ->
-                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))))
+        AlertDialog.Builder prompt = new AlertDialog.Builder(this).setTitle("Работа в фоне").setMessage(help);
+        if (!unrestricted) prompt.setPositiveButton("Настроить", (d, w) -> {
+            try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
+            catch (RuntimeException unavailable) {
+                try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                catch (RuntimeException missing) { openBatteryAppInfo(); }
+            }
+        });
+        prompt.setNeutralButton("О приложении", (d, w) -> openBatteryAppInfo())
                 .setNegativeButton("Отмена", null)
                 .show();
     }

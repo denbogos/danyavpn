@@ -24,6 +24,17 @@ final class CoreClient {
     private volatile Messenger remote;
     private volatile IBinder binder;
     private volatile boolean stopping;
+    private final java.util.concurrent.atomic.AtomicBoolean lost = new java.util.concurrent.atomic.AtomicBoolean();
+
+    // Android may report the same death through the service connection and Binder.
+    private void signalLoss() {
+        if (stopping || !lost.compareAndSet(false, true)) return;
+        remote = null;
+        bindingReady.countDown();
+        cancelStart();
+        releasePending();
+        if (!stopping && onUnexpectedDeath != null) onUnexpectedDeath.run();
+    }
     private volatile boolean startCancelled;
     private final CountDownLatch connected = new CountDownLatch(1);
     private volatile CountDownLatch startReply;
@@ -54,21 +65,17 @@ final class CoreClient {
         requireStart();
         conn = new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName n, IBinder b) {
-                if (stopping) return;
+                if (stopping || lost.get()) return;
                 binder = b;
                 remote = new Messenger(b);
                 try {
-                    b.linkToDeath(() -> {
-                        remote = null;
-                        cancelStart();
-                        releasePending();
-                        if (!stopping && onUnexpectedDeath != null) onUnexpectedDeath.run();
-                    }, 0);
-                } catch (Exception ignored) { }
+                    b.linkToDeath(CoreClient.this::signalLoss, 0);
+                } catch (android.os.RemoteException dead) { signalLoss(); return; }
                 bindingReady.countDown();
                 connected.countDown();
             }
-            @Override public void onServiceDisconnected(ComponentName n) { remote = null; }
+            @Override public void onServiceDisconnected(ComponentName n) { signalLoss(); }
+            @Override public void onBindingDied(ComponentName n) { signalLoss(); }
             @Override public void onNullBinding(ComponentName n) {
                 bindingReady.countDown();
                 cancelStart();
@@ -145,7 +152,7 @@ final class CoreClient {
         }
     }
 
-    boolean alive() { return remote != null; }
+    boolean alive() { return !lost.get() && remote != null; }
 
     private Bundle call(int what, Bundle data, long timeoutMs) {
         Messenger m = remote;

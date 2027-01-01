@@ -19,7 +19,27 @@ import java.util.regex.Pattern;
  * Работает напрямую и через ViaVpn при активном VPN.
  */
 final class GeoUpdater {
-    private static final long MAX_DAT_BYTES = 64L * 1024 * 1024;
+    private static final java.util.concurrent.atomic.AtomicBoolean busy = new java.util.concurrent.atomic.AtomicBoolean();
+    static long limit(String file) {
+        return ("geosite.dat".equals(file) ? 128L : 64L) * 1024 * 1024;
+    }
+
+    static String reason(Exception e) {
+        String detail = String.valueOf(e.getMessage());
+        if (e instanceof java.net.UnknownHostException) return "Не удалось найти сервер. Проверьте DNS и сеть.";
+        if (e instanceof java.net.SocketTimeoutException) return "Сервер долго не отвечает. Повторите при стабильной связи.";
+        if (e instanceof javax.net.ssl.SSLException) return "Ошибка TLS. Проверьте дату и время телефона.";
+        if (e instanceof SecurityException) return "Не удалось подтвердить подлинность данных.";
+        if (detail.contains("ENOSPC") || detail.contains("No space left")) return "Освободите место в памяти телефона.";
+        if (detail.contains("слишком большой")) return "Файл превышает допустимый размер.";
+        if (detail.contains("сеанс") || detail.contains("Сеанс")) return "Соединение VPN изменилось. Повторите проверку.";
+        if (detail.matches("(HTTP |ответ сервера )[0-9]{3}")) return "Сервер вернул " + detail.substring(detail.length()-3) + ".";
+        return "Проверьте соединение и повторите попытку.";
+    }
+
+    static final class Failure extends Exception {
+        Failure(String step, Exception cause) { super(step + ". " + reason(cause), cause); }
+    }
     private static final long MAX_SUM_BYTES = 4096;
     private static final String RF_GEOIP =
             "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat";
@@ -31,32 +51,45 @@ final class GeoUpdater {
 
     static boolean update(Context c) throws Exception {
         if (BuildConfig.IS_PERSONAL) return false;
-        Prefs p = new Prefs(c);
-        File geoRoot = new File(c.getFilesDir(), "xray");
-        String wantIp = extractSha256(downloadBytes(RF_GEOIP + ".sha256sum", MAX_SUM_BYTES));
-        String wantSite = extractSha256(downloadBytes(RF_GEOSITE + ".sha256sum", MAX_SUM_BYTES));
-        String id = sha256Hex((wantIp + wantSite).getBytes(StandardCharsets.US_ASCII)).substring(0, 16);
-        String versionTag = "rf-" + id;
-        if (GeoStore.hasVersion(geoRoot, versionTag)) {
-            p.lastSuccessfulGeoCheck(System.currentTimeMillis());
-            return false;
-        }
+        if (!busy.compareAndSet(false, true)) throw new IllegalStateException("Проверка баз уже идёт");
+        try { return updatePair(c); } finally { busy.set(false); }
+    }
 
-        File pair = GeoStore.stage(geoRoot);
-        boolean committed = false;
+    private static boolean updatePair(Context c) throws Exception {
+        String step = "Контрольные суммы";
         try {
-            String gotIp = downloadToFile(RF_GEOIP, new File(pair, "geoip.dat"), MAX_DAT_BYTES);
-            String gotSite = downloadToFile(RF_GEOSITE, new File(pair, "geosite.dat"), MAX_DAT_BYTES);
-            if (!wantIp.equalsIgnoreCase(gotIp) || !wantSite.equalsIgnoreCase(gotSite)) {
-                throw new SecurityException("Контрольная сумма SHA-256 гео-баз не совпала");
+            Prefs p = new Prefs(c);
+            File geoRoot = new File(c.getFilesDir(), "xray");
+            String wantIp = extractSha256(downloadBytes(RF_GEOIP + ".sha256sum", MAX_SUM_BYTES));
+            String wantSite = extractSha256(downloadBytes(RF_GEOSITE + ".sha256sum", MAX_SUM_BYTES));
+            String id = sha256Hex((wantIp + wantSite).getBytes(StandardCharsets.US_ASCII)).substring(0, 16);
+            String versionTag = "rf-" + id;
+            if (GeoStore.hasVersion(geoRoot, versionTag)) {
+                p.lastSuccessfulGeoCheck(System.currentTimeMillis());
+                return false;
             }
-            GeoStore.activate(geoRoot, pair, versionTag);
-            committed = true;
-            p.lastSuccessfulGeoCheck(System.currentTimeMillis());
-            return true;
-        } finally {
-            if (!committed) GeoStore.discard(pair);
-        }
+
+            step = "Подготовка файлов";
+            File pair = GeoStore.stage(geoRoot);
+            boolean committed = false;
+            try {
+                step = "Загрузка geoip.dat";
+                String gotIp = downloadToFile(RF_GEOIP, new File(pair, "geoip.dat"), limit("geoip.dat"));
+                step = "Загрузка geosite.dat";
+                String gotSite = downloadToFile(RF_GEOSITE, new File(pair, "geosite.dat"), limit("geosite.dat"));
+                step = "Проверка SHA-256";
+                if (!wantIp.equalsIgnoreCase(gotIp) || !wantSite.equalsIgnoreCase(gotSite)) {
+                    throw new SecurityException("Контрольная сумма SHA-256 гео-баз не совпала");
+                }
+                step = "Сохранение баз";
+                GeoStore.activate(geoRoot, pair, versionTag);
+                committed = true;
+                p.lastSuccessfulGeoCheck(System.currentTimeMillis());
+                return true;
+            } finally {
+                if (!committed) GeoStore.discard(pair);
+            }
+        } catch (Exception e) { throw new Failure(step, e); }
     }
 
     private static String extractSha256(byte[] raw) {
@@ -70,7 +103,8 @@ final class GeoUpdater {
         try {
             return downloadBytesDirect(url, maxBytes);
         } catch (Exception direct) {
-            if (DanyaVpnService.state != DanyaVpnService.State.ON) throw direct;
+            if (DanyaVpnService.state != DanyaVpnService.State.ON || direct instanceof SecurityException
+                    || "слишком большой файл".equals(direct.getMessage())) throw direct;
             return downloadBytesViaVpn(url, maxBytes);
         }
     }
@@ -79,7 +113,8 @@ final class GeoUpdater {
         try {
             return downloadToFileDirect(url, out, maxBytes);
         } catch (Exception direct) {
-            if (DanyaVpnService.state != DanyaVpnService.State.ON) throw direct;
+            if (DanyaVpnService.state != DanyaVpnService.State.ON || direct instanceof SecurityException
+                    || "слишком большой файл".equals(direct.getMessage())) throw direct;
             return downloadToFileViaVpn(url, out, maxBytes);
         }
     }

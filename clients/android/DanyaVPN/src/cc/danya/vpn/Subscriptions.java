@@ -28,7 +28,16 @@ final class Subscriptions {
     }
 
     /** Добавить подписку и сразу загрузить. Возвращает текст для пользователя. */
+    static boolean permitted(String address) {
+        try {
+            URL u = new URL(address.trim());
+            return ("https".equals(u.getProtocol()) && !u.getHost().isEmpty())
+                    || ("http".equals(u.getProtocol()) && "127.0.0.1".equals(u.getHost()));
+        } catch (Exception invalid) { return false; }
+    }
+
     static String add(Context c, String url) {
+        if (!permitted(url)) return "Ошибка подписки: нужен корректный HTTPS-адрес";
         Prefs p = new Prefs(c);
         List<Prefs.Sub> subs = p.subs();
         for (Prefs.Sub s : subs) if (s.url.equals(url.trim())) return refreshOne(c, s.id, true);
@@ -73,6 +82,7 @@ final class Subscriptions {
         Prefs.Sub s = null;
         for (Prefs.Sub x : subs) if (x.id.equals(id)) s = x;
         if (s == null) return "Ошибка: подписка не найдена";
+        if (!permitted(s.url)) return "Ошибка подписки: для внешних адресов требуется HTTPS";
         try {
             String[] meta = new String[2];
             String body = fetch(s.url, meta);
@@ -120,8 +130,16 @@ final class Subscriptions {
             p.saveSubs(subs);
             return "Подписка «" + s.name + "»: серверов " + s.servers.size();
         } catch (Exception e) {
-            Log.w(TAG, "подписка: " + e);
-            return "Ошибка подписки: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            Log.w(TAG, "подписка: " + e.getClass().getSimpleName());
+            String reason = e.getMessage();
+            if (e instanceof java.net.SocketTimeoutException) reason = "время ожидания истекло";
+            else if (!"в подписке нет понятных серверов".equals(reason)
+                    && !"слишком большой ответ".equals(reason)
+                    && !"Недопустимое перенаправление".equals(reason)
+                    && !"Нужен HTTPS-адрес".equals(reason)
+                    && (reason == null || !reason.matches("сервер ответил [0-9]{3}")))
+                reason = "проверьте соединение и формат данных";
+            return "Ошибка подписки: " + reason;
         }
     }
 
@@ -130,6 +148,7 @@ final class Subscriptions {
         try {
             return fetch(url, meta, Proxy.NO_PROXY);
         } catch (Exception direct) {
+            if (direct instanceof IllegalStateException) throw direct;
             if (DanyaVpnService.state != DanyaVpnService.State.ON || !url.toLowerCase().startsWith("https://")) throw direct;
             Log.i(TAG, "подписка напрямую не загрузилась, пробую через VPN");
             java.util.Map<String, String> h = new java.util.HashMap<>();
@@ -147,13 +166,29 @@ final class Subscriptions {
     private static final String UA = "v2rayNG/1.10.5";
 
     private static String fetch(String url, String[] meta, Proxy proxy) throws Exception {
-        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection(proxy);
+        return fetch(url, meta, proxy, 0);
+    }
+
+    private static String fetch(String url, String[] meta, Proxy proxy, int redirects) throws Exception {
+        URL endpoint = new URL(url);
+        if (!permitted(url)) throw new IllegalStateException("Нужен HTTPS-адрес");
+        HttpURLConnection h = (HttpURLConnection) endpoint.openConnection(proxy);
+        h.setInstanceFollowRedirects(false);
         // Многие панели отдают список ссылок только «знакомым» клиентам
         h.setRequestProperty("User-Agent", UA);
         h.setConnectTimeout(12000);
         h.setReadTimeout(20000);
         try {
             int code = h.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = h.getHeaderField("Location");
+                if (redirects >= 5 || location == null || !"https".equals(endpoint.getProtocol()))
+                    throw new IllegalStateException("Недопустимое перенаправление");
+                URL next = new URL(endpoint, location);
+                if (!"https".equals(next.getProtocol())) throw new IllegalStateException("Нужен HTTPS-адрес");
+                h.disconnect();
+                return fetch(next.toExternalForm(), meta, proxy, redirects + 1);
+            }
             if (code != 200) throw new IllegalStateException("сервер ответил " + code);
             String title = h.getHeaderField("profile-title");
             if (title != null) {

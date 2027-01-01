@@ -297,7 +297,18 @@ public final class DanyaVpnService extends VpnService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent == null ? ACTION_START : intent.getAction();
+        String action = intent == null ? null : intent.getAction();
+        // START_STICKY redelivery is null. An explicit system always-on start can have no action.
+        if (!wanted && !ACTION_START.equals(action) && !ACTION_STOP.equals(action)
+                && !ACTION_RECONFIGURE.equals(action) && !"cc.danya.vpn.RESTART".equals(action)) {
+            Prefs p = new Prefs(this);
+            boolean systemAlwaysOn = Build.VERSION.SDK_INT >= 29 && isAlwaysOn();
+            if ((intent == null && !p.wasOn() && !systemAlwaysOn)
+                    || p.link().isEmpty() || VpnService.prepare(this) != null) {
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+        }
         if (ACTION_STOP.equals(action)) {
             new Prefs(this).wasOn(false);
             requestStop(State.OFF, "");
@@ -417,8 +428,8 @@ public final class DanyaVpnService extends VpnService {
                     // Приложение могли удалить после настройки исключения.
                 }
             }
-            android.net.Network network = underlyingNetwork;
-            if (network != null) b.setUnderlyingNetworks(new android.net.Network[]{network});
+            // Xray does not bind to a physical Network. Let Android track its default,
+            // including while this process only sees the VPN itself.
             if (Build.VERSION.SDK_INT >= 29) b.setMetered(false);
             Intent open = new Intent(this, MainActivity.class);
             b.setConfigureIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
@@ -494,6 +505,7 @@ public final class DanyaVpnService extends VpnService {
         AutoStart.markConnected(this);
         main.postDelayed(updateCheck, 60_000);
         showNotification("Включён · " + serverHost + " · " + Prefs.modeTitle(p.mode()));
+        updateUnderlyingNetwork(getSystemService(android.net.ConnectivityManager.class));
         ping(link, token);
         checkHealth(false);
         if (getSystemService(android.os.PowerManager.class).isInteractive()) {
@@ -545,6 +557,7 @@ public final class DanyaVpnService extends VpnService {
             if (state != State.ON) return;
             if (!getSystemService(android.os.PowerManager.class).isInteractive()) return;
             flushTraffic(DanyaVpnService.this);
+            updateUnderlyingNetwork(getSystemService(android.net.ConnectivityManager.class));
             if (!Probe.speeding) checkHealth(true);
             main.postDelayed(this, getSystemService(android.os.PowerManager.class).isPowerSaveMode()?180000:WATCH_MS);
         }
@@ -619,13 +632,19 @@ public final class DanyaVpnService extends VpnService {
 
     private android.net.ConnectivityManager.NetworkCallback netCb;
     private android.net.ConnectivityManager.NetworkCallback physicalCb;
+    private boolean refreshQueued;
+    private static final long HANDOFF_MS = 350;
+    // Main-thread observation only. These identities never control the VPN route.
+    private final java.util.Set<android.net.Network> physicalNetworks = new java.util.LinkedHashSet<>();
     private final Runnable refreshNetwork = () -> {
+        refreshQueued = false;
         if (wanted) updateUnderlyingNetwork(getSystemService(android.net.ConnectivityManager.class));
     };
 
     private void scheduleNetworkRefresh() {
-        main.removeCallbacks(refreshNetwork);
-        main.postDelayed(refreshNetwork, 1500);
+        if (refreshQueued) return;
+        refreshQueued = true;
+        main.postDelayed(refreshNetwork, 200);
     }
     private volatile android.net.Network underlyingNetwork;
     private final Runnable networkLostGrace = () -> {
@@ -668,52 +687,22 @@ public final class DanyaVpnService extends VpnService {
         updateUnderlyingNetwork(cm);
         networkObserved = true;
         netCb = new android.net.ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(android.net.Network network) {
+            // Always read the current default on the main thread. A queued callback can be stale.
+            private void refresh() {
                 main.post(() -> {
                     if (netCb != this) return;
-                    android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-                    if (caps != null && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
-                        applyUnderlyingNetwork(network);
-                        scheduleNetworkRefresh();
-                    } else {
-                        updateUnderlyingNetwork(cm);
-                    }
-                });
-            }
-
-            @Override public void onCapabilitiesChanged(android.net.Network network, android.net.NetworkCapabilities caps) {
-                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return;
-                main.post(() -> {
-                    if (netCb != this) return;
-                    applyUnderlyingNetwork(network);
+                    updateUnderlyingNetwork(cm);
                     scheduleNetworkRefresh();
                 });
             }
-
+            @Override public void onAvailable(android.net.Network network) { refresh(); }
+            @Override public void onCapabilitiesChanged(android.net.Network network, android.net.NetworkCapabilities caps) {
+                refresh();
+            }
             @Override public void onLost(android.net.Network network) {
                 main.post(() -> {
-                    if (netCb != this) return;
-                    if (!network.equals(underlyingNetwork)) return;
-                    android.net.Network active = cm.getActiveNetwork();
-                    android.net.NetworkCapabilities activeCaps = active == null ? null : cm.getNetworkCapabilities(active);
-                    if (active != null && !active.equals(network) && activeCaps != null
-                            && !activeCaps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
-                        applyUnderlyingNetwork(active);
-                        scheduleNetworkRefresh();
-                        return;
-                    }
-                    underlyingNetwork = null;
-                    main.removeCallbacks(netRestart);
-                    main.removeCallbacks(netRestartRetry);
-                    main.removeCallbacks(networkLostGrace);
-                    setUnderlyingNetworks(null);
-                    if (state == State.ON) {
-                        networkChanging = true;
-                        healthGeneration++;
-                        healthPending = false;
-                        healthRechecking = false;
-                        main.postDelayed(networkLostGrace, 2500);
-                    }
+                    if (netCb != this || !network.equals(underlyingNetwork)) return;
+                    if (!network.equals(cm.getActiveNetwork())) updateUnderlyingNetwork(cm);
                     scheduleNetworkRefresh();
                 });
             }
@@ -726,14 +715,18 @@ public final class DanyaVpnService extends VpnService {
         // У смены сети по умолчанию и готовности физического интерфейса разные сроки.
         // Перепроверяем сеть по умолчанию после событий Wi-Fi или мобильного интерфейса.
         physicalCb = new android.net.ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(android.net.Network network) { refresh(); }
-            @Override public void onLost(android.net.Network network) { refresh(); }
+            @Override public void onAvailable(android.net.Network network) { observe(network, true); }
+            @Override public void onLost(android.net.Network network) { observe(network, false); }
             @Override public void onCapabilitiesChanged(android.net.Network network, android.net.NetworkCapabilities caps) {
-                refresh();
+                observe(network, true);
             }
-
-            private void refresh() {
-                main.post(() -> { if (physicalCb == this) scheduleNetworkRefresh(); });
+            private void observe(android.net.Network network, boolean available) {
+                main.post(() -> {
+                    if (physicalCb != this) return;
+                    if (available) physicalNetworks.add(network);
+                    else physicalNetworks.remove(network);
+                    scheduleNetworkRefresh();
+                });
             }
         };
         try {
@@ -746,15 +739,43 @@ public final class DanyaVpnService extends VpnService {
         }
     }
 
-    private void updateUnderlyingNetwork(android.net.ConnectivityManager cm) {
-        android.net.Network network = cm.getActiveNetwork();
-        android.net.NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
-        if (network != null && (caps == null
-                || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))) return;
-        applyUnderlyingNetwork(network);
+    private static boolean internet(android.net.NetworkCapabilities c) {
+        return c != null && !c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
     }
 
-    private void applyUnderlyingNetwork(android.net.Network network) {
+    private android.net.Network bestPhysicalNetwork(android.net.ConnectivityManager cm) {
+        android.net.Network active = cm.getActiveNetwork();
+        android.net.NetworkCapabilities top = active == null ? null : cm.getNetworkCapabilities(active);
+        if (internet(top)) return active;
+        // Prefer a validated link. Preserve the observed link on ties, never force Wi-Fi.
+        android.net.Network choice = choosePhysical(cm, physicalNetworks, top);
+        if (choice != null) return choice;
+        return choosePhysical(cm, java.util.Arrays.asList(cm.getAllNetworks()), top);
+    }
+
+    private android.net.Network choosePhysical(android.net.ConnectivityManager cm,
+                                              Iterable<android.net.Network> networks, android.net.NetworkCapabilities top) {
+        android.net.Network best = null;
+        int score = -1;
+        for (android.net.Network n : networks) {
+            android.net.NetworkCapabilities c = cm.getNetworkCapabilities(n);
+            if (!internet(c) || !c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) continue;
+            boolean reported = top != null && (
+                    (top.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                        && c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI))
+                    || (top.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                        && c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)));
+            int rank = (c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? 4 : 0)
+                    + (reported ? 2 : 0)
+                    + (n.equals(underlyingNetwork) ? 1 : 0);
+            if (rank > score) { best = n; score = rank; }
+        }
+        return best;
+    }
+
+    private void updateUnderlyingNetwork(android.net.ConnectivityManager cm) {
+        android.net.Network network = bestPhysicalNetwork(cm);
         if (java.util.Objects.equals(underlyingNetwork, network)) return;
         underlyingNetwork = network;
         main.removeCallbacks(networkLostGrace);
@@ -772,24 +793,25 @@ public final class DanyaVpnService extends VpnService {
                 main.postDelayed(networkLostGrace, 2500);
             }
         }
-        setUnderlyingNetworks(network == null ? null : new android.net.Network[]{network});
-        if (network != null) {
-            if (networkObserved && wanted) main.postDelayed(netRestart, 1800);
-        }
+        // null follows the system default. An empty array would report no connection.
+        if (tun != null) setUnderlyingNetworks(null);
+        if (network != null && networkObserved && wanted && state == State.ON)
+            main.postDelayed(netRestart, HANDOFF_MS);
     }
 
     private final Runnable netRestart = () -> runNetRestartCheck(0);
     private final Runnable netRestartRetry = () -> runNetRestartCheck(1);
 
-    // После смены сети (Wi-Fi ↔ 4G) мягко проверяем, живой ли текущий туннель (одиночный HTTPS-запрос + 1 повтор).
-    // Если связь есть — не рвём активные соединения перезапуском :core; если нет — переподключаем.
+    // Switching transports alone is not a failure. Restart only after two failed checks.
     private void runNetRestartCheck(int attempt) {
-        if (!wanted || underlyingNetwork == null) return;
+        if (!wanted || underlyingNetwork == null || state != State.ON) return;
+        android.net.Network expected = underlyingNetwork;
+        updateUnderlyingNetwork(getSystemService(android.net.ConnectivityManager.class));
+        if (!expected.equals(underlyingNetwork)) return;
         CoreClient session = liveCore;
-        if (state != State.ON || !isActiveCore(session)) {
-            Log.i(TAG, "перезапуск ядра: сменилась сеть");
-            requestStart();
-            return;
+        if (!isActiveCore(session)) {
+            networkChanging = false;
+            return; // the existing process-death handler owns recovery
         }
         int token = healthGeneration;
         probes.execute(() -> {
@@ -829,6 +851,8 @@ public final class DanyaVpnService extends VpnService {
             screenOn = null;
         }
         main.removeCallbacks(refreshNetwork);
+        refreshQueued = false;
+        physicalNetworks.clear();
         main.removeCallbacks(netRestart);
         main.removeCallbacks(netRestartRetry);
         main.removeCallbacks(networkLostGrace);
