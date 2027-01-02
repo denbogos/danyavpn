@@ -58,10 +58,13 @@ public sealed class VpnService : IDisposable
     static extern bool AssignProcessToJobObject(Microsoft.Win32.SafeHandles.SafeFileHandle job, Microsoft.Win32.SafeHandles.SafeProcessHandle process);
     DnsLeakGuard? _dnsGuard;
     bool _guardRefreshFailed;
+    bool IsFullMode => string.Equals(_s.Mode, "full", StringComparison.OrdinalIgnoreCase);
+    public bool KillSwitchBlocking => _dnsGuard != null && _s.KillSwitch && State == VpnState.Error;
     internal string QBitStatus => TestSocksPort != 0 ? "Тестовый режим" :
         _guardRefreshFailed ? "Действуют прежние правила" :
         State == VpnState.Connecting ? "Подключение…" :
         _dnsGuard == null ? "Правила не активны" :
+        IsFullMode ? "Заблокировано (режим «Всё через VPN»)" :
         !_s.QBitDirect ? "Заблокировано" :
         !_dnsGuard.QBitInstalled ? "Нет стандартной установки" :
         _dnsGuard.QBitAllowed ? "Прямой IPv4 разрешён" : "Нет разрешённого маршрута";
@@ -77,8 +80,9 @@ public sealed class VpnService : IDisposable
     readonly FailoverPolicy _plan = new();
     public bool MeasuringSpeed { get; set; }
     string _networkKey = "";
-    string _lastEndpointHost = "";
-    string _lastEndpointIp = "";
+    static readonly TimeSpan EndpointCacheTtl = TimeSpan.FromMinutes(10);
+    readonly Dictionary<string, (string Ip, DateTime At)> _resolvedEndpoints = new(StringComparer.OrdinalIgnoreCase);
+    string? _currentEndpointHost;
     bool _checkingLink, _disposed;
 
     public TunnelHealth Health { get; private set; }
@@ -214,6 +218,52 @@ public sealed class VpnService : IDisposable
         _ = StartCore();
     }
 
+    bool TryGetCachedEndpoint(string host, out string ip)
+    {
+        if (_resolvedEndpoints.TryGetValue(host, out var entry) &&
+            entry.Ip.Length > 0 &&
+            DateTime.UtcNow - entry.At < EndpointCacheTtl)
+        {
+            ip = entry.Ip;
+            return true;
+        }
+        _resolvedEndpoints.Remove(host);
+        ip = "";
+        return false;
+    }
+
+    void InvalidateCurrentEndpoint()
+    {
+        if (!string.IsNullOrEmpty(_currentEndpointHost))
+            _resolvedEndpoints.Remove(_currentEndpointHost);
+    }
+
+    void FailStartPreservingKillSwitch(string message)
+    {
+        if (TestSocksPort == 0 && _dnsGuard is not null && _s.KillSwitch)
+        {
+            Set(VpnState.Error, message + " Kill Switch блокирует трафик — выберите сервер или выключите Kill Switch.");
+            return;
+        }
+        ReleaseDnsGuard();
+        Set(VpnState.Error, message);
+    }
+
+    void ApplyPreTunGuardOrLog(string context)
+    {
+        try
+        {
+            // A missing core must not prevent replacing the active tunnel's permits.
+            var path = Path.Combine(CoreDir, "xray.exe");
+            ApplyDnsGuard(0, File.Exists(path) ? path : null);
+        }
+        catch (Exception ex)
+        {
+            _guardRefreshFailed = true;
+            Log($"Не удалось обновить Kill Switch ({context}): {ex.Message}");
+        }
+    }
+
     async Task StartCore()
     {
         _stopping = false;
@@ -221,14 +271,14 @@ public sealed class VpnService : IDisposable
         try
         {
             var single = _s.Current();
-            if (single is null) { Set(VpnState.Error, _s.AllServers().Any() ? "Выберите сервер вручную" : "Нет сервера — нажмите ＋ и добавьте ссылку или подписку."); return; }
+            if (single is null) { FailStartPreservingKillSwitch(_s.AllServers().Any() ? "Выберите сервер вручную" : "Нет сервера — нажмите ＋ и добавьте ссылку или подписку."); return; }
             if (TestSocksPort == 0)
             {
                 var foreign = ForeignVpn();
-                if (foreign is not null) { Set(VpnState.Error, $"Сначала выключите другой VPN ({foreign}) — два сразу мешают друг другу."); return; }
+                if (foreign is not null) { FailStartPreservingKillSwitch($"Сначала выключите другой VPN ({foreign}) — два сразу мешают друг другу."); return; }
             }
             var xray = Path.Combine(CoreDir, "xray.exe");
-            if (!File.Exists(xray)) { Set(VpnState.Error, "Нет движка: " + xray); return; }
+            if (!File.Exists(xray)) { FailStartPreservingKillSwitch("Нет движка: " + xray); return; }
 
             var profile = RouteProfile.Load(_s.ProfilePath(), _s.Mode,
                 GeoAssets.IsRunetfreedomActive(CoreDir),
@@ -243,32 +293,34 @@ public sealed class VpnService : IDisposable
                 var link = Link.Parse(cur.Link);
                 ServerName = cur.Name;
                 ConnectedLink = cur.Link;
+                _currentEndpointHost = link.Host;
                 logTitle = cur.Name;
                 Set(VpnState.Connecting, "Подключаюсь…");
+
+                // H1: ставим pre-TUN WFP-защиту ДО любого DNS-резолва домена сервера,
+                // чтобы исключить утечку на открытый порт 53 даже при первом подключении.
+                if (TestSocksPort == 0)
+                {
+                    ApplyDnsGuard(0, xray);
+                }
+
                 string? endpointIp = null;
                 if (TestSocksPort == 0 && !System.Net.IPAddress.TryParse(link.Host, out _))
                 {
-                    if (_dnsGuard is not null && _s.KillSwitch && _lastEndpointHost == link.Host && _lastEndpointIp.Length > 0)
+                    if (TryGetCachedEndpoint(link.Host, out var cached))
                     {
-                        endpointIp = _lastEndpointIp;
+                        endpointIp = cached;
                     }
                     else
                     {
-                        var addresses = await System.Net.Dns.GetHostAddressesAsync(link.Host)
-                            .WaitAsync(TimeSpan.FromSeconds(8));
+                        endpointIp = await ResolveEndpointViaDohAsync(link.Host);
                         if (_disposed || generation != _connectionGeneration) return;
-                        var address = addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
-                            ?? addresses.FirstOrDefault()
-                            ?? throw new InvalidOperationException("Для VPN-сервера не найден IP-адрес.");
-                        endpointIp = address.ToString();
-                        _lastEndpointHost = link.Host;
-                        _lastEndpointIp = endpointIp;
+                        _resolvedEndpoints[link.Host] = (endpointIp, DateTime.UtcNow);
                     }
                 }
                 else if (TestSocksPort == 0)
                 {
-                    _lastEndpointHost = link.Host;
-                    _lastEndpointIp = link.Host;
+                    _resolvedEndpoints[link.Host] = (link.Host, DateTime.UtcNow);
                 }
                 cfg = XrayConfig.Build(link, profile, TestSocksPort, endpointIp, _s.BlockIpv6);
                 snapshot = XrayConfig.BuildSanitizedSnapshot(link, profile, _s, cfg);
@@ -283,11 +335,6 @@ public sealed class VpnService : IDisposable
                 File.WriteAllText(SnapshotPath, snapshot.ToJsonString(new() { WriteIndented = true }));
             }
             catch { }
-
-            if (TestSocksPort == 0)
-            {
-                ApplyDnsGuard(0, xray);
-            }
 
             var psi = new ProcessStartInfo(xray, $"run -c \"{ConfigPath}\"")
             {
@@ -320,11 +367,17 @@ public sealed class VpnService : IDisposable
         catch (Exception ex)
         {
             if (_disposed || generation != _connectionGeneration) return;
+            InvalidateCurrentEndpoint();
             if (TestSocksPort == 0 && !_stopping && ex is not FormatException and not ArgumentException)
             {
                 StopCore(keepKillSwitch: true);
                 _stopping = false;
                 ScheduleRetry(ex.Message);
+            }
+            else if (TestSocksPort == 0 && !_stopping && _dnsGuard is not null && _s.KillSwitch)
+            {
+                StopCore(keepKillSwitch: true);
+                Set(VpnState.Error, ex.Message + " Kill Switch блокирует трафик — выберите другой сервер или выключите VPN.");
             }
             else
             {
@@ -336,43 +389,55 @@ public sealed class VpnService : IDisposable
 
     async Task WaitForTun(Process p)
     {
-        for (int i = 0; i < 40 && p == _xray && !p.HasExited; i++)
+        try
         {
-            var ni = Tun();
-            if (ni is not null && ni.OperationalStatus == OperationalStatus.Up)
+            for (int i = 0; i < 40 && p == _xray && !p.HasExited; i++)
             {
-                try
+                var ni = Tun();
+                if (ni is not null && ni.OperationalStatus == OperationalStatus.Up)
                 {
                     var ipv4 = ni.GetIPProperties().GetIPv4Properties()
                         ?? throw new InvalidOperationException("У адаптера VPN нет индекса IPv4.");
                     ApplyDnsGuard(ipv4.Index, Path.Combine(CoreDir, "xray.exe"));
                     FlushDnsCache();
-                }
-                catch (Exception ex)
-                {
-                    Stop();
-                    Set(VpnState.Error, ex.Message);
+                    var st = ni.GetIPStatistics();
+                    _rx0 = st.BytesReceived; _tx0 = st.BytesSent;
+                    SetReady(p);
                     return;
                 }
-                var st = ni.GetIPStatistics();
-                _rx0 = st.BytesReceived; _tx0 = st.BytesSent;
-                SetReady(p);
-                return;
+                await Task.Delay(250);
             }
-            await Task.Delay(250);
+            if (p == _xray && !p.HasExited)
+            {
+                InvalidateCurrentEndpoint();
+                if (!_stopping)
+                {
+                    StopCore(keepKillSwitch: true);
+                    _stopping = false;
+                    ScheduleRetry("Адаптер не поднялся.");
+                }
+                else
+                {
+                    Stop();
+                    Set(VpnState.Error, "Адаптер не поднялся. Подробности — в журнале.");
+                }
+            }
         }
-        if (p == _xray && !p.HasExited)
+        catch (Exception ex)
         {
-            if (!_stopping)
+            if (_disposed || p != _xray) return;
+            InvalidateCurrentEndpoint();
+            Log("Ошибка ожидания адаптера VPN: " + ex.Message);
+            if (!_stopping && _s.KillSwitch && TestSocksPort == 0)
             {
                 StopCore(keepKillSwitch: true);
                 _stopping = false;
-                ScheduleRetry("Адаптер не поднялся.");
+                ScheduleRetry(ex.Message);
             }
             else
             {
                 Stop();
-                Set(VpnState.Error, "Адаптер не поднялся. Подробности — в журнале.");
+                Set(VpnState.Error, ex.Message);
             }
         }
     }
@@ -514,13 +579,14 @@ public sealed class VpnService : IDisposable
         _xray = null; Since = null;
         if (!_stopping && _s.KillSwitch && TestSocksPort == 0)
         {
-            try { ApplyDnsGuard(0, Path.Combine(CoreDir, "xray.exe")); } catch { }
+            ApplyPreTunGuardOrLog("OnExited");
         }
         else
         {
             ReleaseDnsGuard();
         }
         if (_stopping) { Set(VpnState.Off); return; }
+        InvalidateCurrentEndpoint();
         _networkRecovery.Reset();
         ScheduleRetry("Движок остановился.");
     }
@@ -528,6 +594,7 @@ public sealed class VpnService : IDisposable
     void ScheduleRetry(string reason)
     {
         if (_disposed || _stopping) return;
+        InvalidateCurrentEndpoint();
         int delay = RetryDelays[Math.Min(_restarts, RetryDelays.Length - 1)];
         _restarts++;
         int generation = _connectionGeneration;
@@ -563,7 +630,7 @@ public sealed class VpnService : IDisposable
         try { if (File.Exists(ConfigPath)) File.Delete(ConfigPath); } catch { }
         if (keepKillSwitch && _s.KillSwitch && TestSocksPort == 0)
         {
-            try { ApplyDnsGuard(0, Path.Combine(CoreDir, "xray.exe")); } catch { }
+            ApplyPreTunGuardOrLog("StopCore");
         }
         else
         {
@@ -574,9 +641,10 @@ public sealed class VpnService : IDisposable
         Set(VpnState.Off);
     }
 
-    void ApplyDnsGuard(int tunIndex, string xrayExePath)
+    void ApplyDnsGuard(int tunIndex, string? xrayExePath)
     {
-        var next = DnsLeakGuard.Start(tunIndex, _s.BlockIpv6, _s.KillSwitch, xrayExePath, _s.QBitDirect);
+        bool allowQBit = _s.QBitDirect && !IsFullMode && (tunIndex > 0 || !_s.KillSwitch);
+        var next = DnsLeakGuard.Start(tunIndex, _s.BlockIpv6, _s.KillSwitch, xrayExePath, allowQBit);
         var prev = _dnsGuard;
         _dnsGuard = next;
         _guardRefreshFailed = false;
@@ -610,6 +678,30 @@ public sealed class VpnService : IDisposable
 
     async Task RecoverTunnel(string message)
     {
+        int startGen = _connectionGeneration;
+        // При восстановлении того же сервера сбрасываем кэш IP, чтобы подхватить смену адреса через DoH.
+        var selected = _s.Current();
+        if (selected is not null && string.Equals(selected.Link, ConnectedLink, StringComparison.Ordinal))
+            InvalidateCurrentEndpoint();
+
+        // Если переходим на другой доменный сервер, пока старый туннель ещё поднят — заранее кэшируем IP.
+        if (TestSocksPort == 0 && State == VpnState.On && selected is not null &&
+            !string.Equals(selected.Link, ConnectedLink, StringComparison.Ordinal))
+        {
+            try
+            {
+                var nextLink = Link.Parse(selected.Link);
+                if (!System.Net.IPAddress.TryParse(nextLink.Host, out _) && !TryGetCachedEndpoint(nextLink.Host, out _))
+                {
+                    var addrs = await System.Net.Dns.GetHostAddressesAsync(nextLink.Host).WaitAsync(TimeSpan.FromSeconds(3));
+                    if (_disposed || startGen != _connectionGeneration) return;
+                    var ip = addrs.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? addrs.FirstOrDefault();
+                    if (ip is not null) _resolvedEndpoints[nextLink.Host] = (ip.ToString(), DateTime.UtcNow);
+                }
+            }
+            catch { }
+        }
+        if (_disposed || startGen != _connectionGeneration) return;
         var previous = _xray;
         StopCore(keepKillSwitch: true, waitForExit: false);
         int generation = _connectionGeneration;
@@ -630,6 +722,110 @@ public sealed class VpnService : IDisposable
         if (!_disposed && generation == _connectionGeneration) await StartCore();
     }
 
+    static async Task<string> ResolveEndpointViaDohAsync(string host)
+    {
+        byte[] query = BuildDnsAQuery(host);
+        (string Ip, string Sni)[] resolvers =
+        [
+            ("77.88.8.8", "common.dot.dns.yandex.net"),
+            ("77.88.8.1", "common.dot.dns.yandex.net"),
+            ("1.1.1.1", "cloudflare-dns.com"),
+            ("8.8.8.8", "dns.google"),
+        ];
+        Exception? lastErr = null;
+        foreach (var (ip, sni) in resolvers)
+        {
+            try
+            {
+                using var handler = new System.Net.Http.SocketsHttpHandler
+                {
+                    UseProxy = false,
+                    ConnectTimeout = TimeSpan.FromSeconds(3),
+                    ConnectCallback = async (_, ct) =>
+                    {
+                        var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                        try
+                        {
+                            await s.ConnectAsync(System.Net.IPAddress.Parse(ip), 443, ct);
+                            return new NetworkStream(s, ownsSocket: true);
+                        }
+                        catch { s.Dispose(); throw; }
+                    },
+                };
+                using var client = new System.Net.Http.HttpClient(handler) { Timeout = TimeSpan.FromSeconds(4) };
+                using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, $"https://{sni}/dns-query")
+                {
+                    Content = new System.Net.Http.ByteArrayContent(query),
+                };
+                req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/dns-message");
+                req.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/dns-message"));
+                using var resp = await client.SendAsync(req);
+                if (!resp.IsSuccessStatusCode) continue;
+                var wire = await resp.Content.ReadAsByteArrayAsync();
+                var addr = ParseFirstARecord(wire);
+                if (addr is not null) return addr;
+            }
+            catch (Exception ex) { lastErr = ex; }
+        }
+        throw new InvalidOperationException($"Не удалось определить IP для {host} через DoH.", lastErr);
+    }
+
+    static byte[] BuildDnsAQuery(string host)
+    {
+        var labels = host.TrimEnd('.').Split('.');
+        using var ms = new MemoryStream(64);
+        ms.Write([0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        foreach (var label in labels)
+        {
+            var bytes = System.Text.Encoding.ASCII.GetBytes(label);
+            if (bytes.Length == 0 || bytes.Length > 63) throw new FormatException("Недопустимое доменное имя сервера.");
+            ms.WriteByte((byte)bytes.Length);
+            ms.Write(bytes);
+        }
+        ms.Write([0x00, 0x00, 0x01, 0x00, 0x01]);
+        return ms.ToArray();
+    }
+
+    static string? ParseFirstARecord(byte[] buf)
+    {
+        if (buf.Length < 12 || (buf[3] & 0x0F) != 0) return null;
+        int qd = (buf[4] << 8) | buf[5];
+        int an = (buf[6] << 8) | buf[7];
+        int off = 12;
+        static int SkipName(byte[] b, int o)
+        {
+            int guard = 0;
+            while (o < b.Length && guard++ < 64)
+            {
+                byte len = b[o];
+                if (len == 0) return o + 1;
+                if ((len & 0xC0) == 0xC0) return o + 2 <= b.Length ? o + 2 : -1;
+                o += 1 + len;
+            }
+            return -1;
+        }
+        for (int i = 0; i < qd; i++)
+        {
+            off = SkipName(buf, off);
+            if (off < 0 || off + 4 > buf.Length) return null;
+            off += 4;
+        }
+        for (int i = 0; i < an; i++)
+        {
+            off = SkipName(buf, off);
+            if (off < 0 || off + 10 > buf.Length) return null;
+            int type = (buf[off] << 8) | buf[off + 1];
+            int cls = (buf[off + 2] << 8) | buf[off + 3];
+            int rdlen = (buf[off + 8] << 8) | buf[off + 9];
+            off += 10;
+            if (off + rdlen > buf.Length) return null;
+            if (type == 1 && cls == 1 && rdlen == 4)
+                return new System.Net.IPAddress(buf.AsSpan(off, 4)).ToString();
+            off += rdlen;
+        }
+        return null;
+    }
+
     void ReleaseDnsGuard()
     {
         _guardRefreshFailed = false;
@@ -640,6 +836,15 @@ public sealed class VpnService : IDisposable
     public void Reconnect()
     {
         ServerName = _s.Current()?.Name ?? "";
+        if (State == VpnState.Error && _dnsGuard is not null)
+        {
+            if (!_s.KillSwitch) { Stop(); return; }
+            _networkRecovery.Reset();
+            _plan.reset();
+            _restarts = 0;
+            _ = RecoverTunnel("Применяю настройки…");
+            return;
+        }
         if (State is not (VpnState.On or VpnState.Connecting)) { _ui.Post(_ => Changed?.Invoke(), null); return; }
         _networkRecovery.Reset();
         _plan.reset();

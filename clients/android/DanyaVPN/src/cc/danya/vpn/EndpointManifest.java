@@ -181,32 +181,14 @@ final class EndpointManifest {
             throw new SecurityException("endpointUrl должен использовать HTTPS");
         }
 
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlText).openConnection();
         String body;
-        try {
-            conn.setConnectTimeout(TIMEOUT_MS);
-            conn.setReadTimeout(TIMEOUT_MS);
-            conn.setInstanceFollowRedirects(false);
-            if (conn.getResponseCode() != 200) {
-                throw new IllegalStateException("HTTP " + conn.getResponseCode());
+        if (DanyaVpnService.mustUseVpn()) {
+            if (DanyaVpnService.state != DanyaVpnService.State.ON) {
+                throw new IllegalStateException("VPN активен или удерживает Kill Switch — выключите VPN для прямого обновления адреса");
             }
-            if (conn.getContentLengthLong() > MAX_MANIFEST_BYTES) {
-                throw new SecurityException("endpoint.json превышает 16 КиБ");
-            }
-            try (InputStream in = conn.getInputStream()) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    if (out.size() + n > MAX_MANIFEST_BYTES) {
-                        throw new SecurityException("endpoint.json превышает 16 КиБ");
-                    }
-                    out.write(buf, 0, n);
-                }
-                body = new String(out.toByteArray(), StandardCharsets.UTF_8);
-            }
-        } finally {
-            conn.disconnect();
+            body = fetchManifestViaVpn(urlText);
+        } else {
+            body = fetchManifestDirect(urlText);
         }
 
         long currentSeq = prefs.endpointSeq();
@@ -227,6 +209,61 @@ final class EndpointManifest {
         }
         prefs.endpointSeq(ep.seq);
         return changed;
+    }
+
+    private static String fetchManifestViaVpn(String urlText) throws Exception {
+        try (ViaVpn.Resp resp = ViaVpn.request("GET", urlText, null, -1, null, TIMEOUT_MS)) {
+            if (resp.code != 200) {
+                throw new IllegalStateException("HTTP " + resp.code);
+            }
+            String cl = resp.headers.get("content-length");
+            if (cl != null) {
+                try {
+                    if (Long.parseLong(cl.trim()) > MAX_MANIFEST_BYTES) {
+                        throw new SecurityException("endpoint.json превышает 16 КиБ");
+                    }
+                } catch (NumberFormatException ignored) { }
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = resp.body.read(buf)) > 0) {
+                if (out.size() + n > MAX_MANIFEST_BYTES) {
+                    throw new SecurityException("endpoint.json превышает 16 КиБ");
+                }
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String fetchManifestDirect(String urlText) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlText).openConnection();
+        try {
+            conn.setConnectTimeout(TIMEOUT_MS);
+            conn.setReadTimeout(TIMEOUT_MS);
+            conn.setInstanceFollowRedirects(false);
+            if (conn.getResponseCode() != 200) {
+                throw new IllegalStateException("HTTP " + conn.getResponseCode());
+            }
+            if (conn.getContentLengthLong() > MAX_MANIFEST_BYTES) {
+                throw new SecurityException("endpoint.json превышает 16 КиБ");
+            }
+            try (InputStream in = conn.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (out.size() + n > MAX_MANIFEST_BYTES) {
+                        throw new SecurityException("endpoint.json превышает 16 КиБ");
+                    }
+                    out.write(buf, 0, n);
+                }
+                return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally {
+            conn.disconnect();
+        }
     }
 
     private static String sha256Hex(byte[] data) throws Exception {

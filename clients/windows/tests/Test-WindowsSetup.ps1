@@ -1,4 +1,4 @@
-﻿#Requires -Version 7
+#Requires -Version 7
 <#
 .SYNOPSIS
   Изолированные автотесты автономного установщика DanyaVPN-Setup и Portable-архива.
@@ -110,7 +110,7 @@ try {
         $z = [System.IO.Compression.ZipFile]::OpenRead($extractedZip)
         try {
             $forbidden = @('settings.json','config.json','xray.log','runtime-diag-snapshot.json')
-            $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088|127\.0\.0\.1:8090'
+            $secretRx = '(?i)(vless|trojan|hy2|hysteria2)://[^\s"''<>]+@|(vmess|ss)://[A-Za-z0-9+/_=%:@.-]{8,}|82\.47\.160\.127|185\.45\.192\.80|185\.198\.58\.53|37\.202\.220\.101|127\.0\.0\.1:8088|127\.0\.0\.1:8090'
             $hasLicense = $false
             foreach ($e in $z.Entries) {
                 $norm = $e.FullName -replace '\\','/'
@@ -121,7 +121,7 @@ try {
                 if ($forbidden -contains $e.FullName -or $forbidden -contains $e.Name) {
                     throw "Запрещённый файл в payload: $($e.FullName)"
                 }
-                if ($e.Name -match '\.(json|txt|html|js|css)$') {
+                if ($e.Name -match '\.(json|txt|html|js|css|cmd|ps1|yml|yaml)$') {
                     $sr = New-Object System.IO.StreamReader($e.Open())
                     try {
                         $txt = $sr.ReadToEnd()
@@ -300,10 +300,11 @@ try {
             $badPortable = $names | Where-Object { $_ -like 'DanyaVPN/wwwroot/*' -or $_ -like '*WebView*' }
             if ($badPortable) { throw "Найдены остатки WebView2 в Portable: $($badPortable -join ', ')" }
             if ($isPublic -and ($names -notcontains 'DanyaVPN/LICENSE')) { throw 'Нет DanyaVPN/LICENSE в Portable' }
-            $secretRx = '(?i)(vless|vmess|trojan|hy2|hysteria2)://[A-Za-z0-9._~:-]+@|82\.47\.160\.127|185\.45\.192\.80|37\.202\.220\.101|127\.0\.0\.1:8088|127\.0\.0\.1:8090'
+            $secretRx = '(?i)(vless|trojan|hy2|hysteria2)://[^\s"''<>]+@|(vmess|ss)://[A-Za-z0-9+/_=%:@.-]{8,}|82\.47\.160\.127|185\.45\.192\.80|185\.198\.58\.53|37\.202\.220\.101|127\.0\.0\.1:8088|127\.0\.0\.1:8090'
+            $autostartChecked = $false
             foreach ($e in $z.Entries) {
                 $norm = $e.FullName -replace '\\','/'
-                if ($e.Name -match '\.(json|txt|html|js|css)$') {
+                if ($e.Name -match '\.(json|txt|html|js|css|cmd|ps1|yml|yaml)$') {
                     $sr = New-Object System.IO.StreamReader($e.Open())
                     try {
                         $txt = $sr.ReadToEnd()
@@ -314,6 +315,19 @@ try {
                                     throw "Найдено совпадение с личными данными в $($e.FullName)"
                                 }
                             }
+                        }
+                        if ($norm -eq 'DanyaVPN/Включить-автозапуск.cmd') {
+                            $mEnc = [regex]::Match($txt, '-EncodedCommand\s+([A-Za-z0-9+/=]+)')
+                            if (-not $mEnc.Success) { throw 'Включить-автозапуск.cmd не использует -EncodedCommand' }
+                            $psCode = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($mEnc.Groups[1].Value))
+                            $parseErrs = $null
+                            [void][System.Management.Automation.Language.Parser]::ParseInput($psCode, [ref]$null, [ref]$parseErrs)
+                            if ($parseErrs.Count -gt 0) { throw "Синтаксическая ошибка в Включить-автозапуск.cmd: $($parseErrs[0].Message)" }
+                            foreach ($must in '<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>', '<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>', 'SecurityElement', 'schtasks.exe') {
+                                if (-not $psCode.Contains($must)) { throw "Включить-автозапуск.cmd не содержит $must" }
+                            }
+                            if ($psCode.Contains('`r`n')) { throw 'Включить-автозапуск.cmd содержит буквальный `r`n' }
+                            $autostartChecked = $true
                         }
                     } finally { $sr.Dispose() }
                 } elseif ($isPublic -and $norm -eq 'DanyaVPN/DanyaVPN.dll') {
@@ -331,7 +345,8 @@ try {
                     }
                 }
             }
-            "$([math]::Round((Get-Item -LiteralPath $portableZip).Length/1MB,1)) МБ, чисто"
+            if (-not $autostartChecked) { throw 'Не проверен DanyaVPN/Включить-автозапуск.cmd' }
+            "$([math]::Round((Get-Item -LiteralPath $portableZip).Length/1MB,1)) МБ, чисто, автозапуск AST OK"
         } finally { $z.Dispose() }
     }
 }

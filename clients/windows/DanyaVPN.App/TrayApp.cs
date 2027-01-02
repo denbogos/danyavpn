@@ -148,7 +148,8 @@ public sealed class TrayApp : IDisposable
                     {
                         Settings.KillSwitch = target;
                         Settings.Save();
-                        if (Vpn.State is VpnState.On or VpnState.Connecting) Vpn.Reconnect();
+                        if (!target && Vpn.State == VpnState.Error) Vpn.Stop();
+                        else if (Vpn.State is VpnState.On or VpnState.Connecting) Vpn.Reconnect();
                         PushUi();
                     }
                     return (true, target ? "Kill Switch включён." : "Kill Switch выключен.");
@@ -617,7 +618,13 @@ public sealed class TrayApp : IDisposable
                 break;
             }
             case "blockIpv6": Settings.BlockIpv6 = !Settings.BlockIpv6; Settings.Save(); _window.Toast(Settings.BlockIpv6 ? "Блокировка IPv6 включена" : "Блокировка IPv6 выключена"); Vpn.Reconnect(); break;
-            case "killSwitch": Settings.KillSwitch = !Settings.KillSwitch; Settings.Save(); _window.Toast(Settings.KillSwitch ? "Kill Switch включён" : "Kill Switch выключен"); Vpn.Reconnect(); break;
+            case "killSwitch":
+                Settings.KillSwitch = !Settings.KillSwitch;
+                Settings.Save();
+                _window.Toast(Settings.KillSwitch ? "Kill Switch включён" : "Kill Switch выключен");
+                if (!Settings.KillSwitch && Vpn.State == VpnState.Error) Vpn.Stop();
+                else Vpn.Reconnect();
+                break;
             case "qBitDirect":
                 Settings.QBitDirect = !Settings.QBitDirect;
                 if (!Vpn.RefreshProtection())
@@ -1036,6 +1043,13 @@ public sealed class TrayApp : IDisposable
             null,
             (_, _) => Dispatcher.UIThread.Post(() => { Toggle(); PushUi(); }));
         m.Items.Add(toggleItem);
+        if (Vpn.KillSwitchBlocking)
+        {
+            m.Items.Add(new TrayMenuItem(
+                "Выключить Kill Switch",
+                null,
+                (_, _) => Dispatcher.UIThread.Post(() => { Vpn.Stop(); Settings.WasConnected = false; Settings.Save(); PushUi(); })));
+        }
 
         var routes = new TrayMenuItem("Маршрут");
         if (routes.DropDown is WinForms.ToolStripDropDownMenu sub)

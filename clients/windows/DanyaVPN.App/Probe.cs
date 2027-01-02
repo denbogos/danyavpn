@@ -189,8 +189,14 @@ public static class Probe
                 long bytes = 0, nextSample = 180;
                 var sw = Stopwatch.StartNew();
                 int n;
-                while ((n = await s.ReadAsync(buf, ct)) > 0)
+                // ResponseHeadersRead stops the HTTP timeout at the first headers.
+                using var readBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                readBudget.CancelAfter(TimeSpan.FromSeconds(5));
+                while (true)
                 {
+                    try { n = await s.ReadAsync(buf, readBudget.Token); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested && readBudget.IsCancellationRequested) { break; }
+                    if (n == 0) break;
                     bytes += n;
                     if (sw.ElapsedMilliseconds >= nextSample)
                     {

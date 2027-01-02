@@ -21,6 +21,8 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
     static readonly Guid TransportV6 = new("e1735bde-013f-4655-b351-a49e15762df0");
     static readonly Guid AleAuthConnectV4 = new("c38d57d1-05a7-4c33-904f-7fbceee60e82");
     static readonly Guid AleAuthConnectV6 = new("4a72393b-319f-44bc-84c3-ba54dcb3b6b4");
+    static readonly Guid AleAuthRecvAcceptV4 = new("e1cd9fe7-f4b5-4273-96c0-592e487b8650");
+    static readonly Guid AleAuthRecvAcceptV6 = new("a3b42c97-9f04-4672-b87e-cee9c483257f");
     static readonly Guid AleAppId = new("d78e1e87-8644-4ea5-9437-d809ecefc971");
     static readonly Guid IpLocalInterface = new("4cd62a49-59c3-4969-b7f3-bda5d32890a4");
     static readonly Guid IpRemoteAddress = new("b235ae9a-1d64-49b8-a44c-5ff3d9095045");
@@ -42,19 +44,22 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
         var session = new Session { Flags = DynamicSession, TransactionTimeout = 3000 };
         Check(FwpmEngineOpen0(null, RpcAuthWinnt, IntPtr.Zero, ref session, out var engine), "открыть сеанс");
         IntPtr appId = IntPtr.Zero;
+        IntPtr selfAppId = IntPtr.Zero;
         try
         {
-            if (!string.IsNullOrWhiteSpace(xrayExePath) && File.Exists(xrayExePath))
+            if (!string.IsNullOrWhiteSpace(xrayExePath))
             {
-                if (FwpmGetAppIdFromFileName0(xrayExePath, out appId) != 0)
-                    appId = IntPtr.Zero;
+                if (!File.Exists(xrayExePath))
+                    throw new InvalidOperationException("Защита WFP: не найден xray.exe.");
+                Check(FwpmGetAppIdFromFileName0(xrayExePath, out appId), "определить путь xray.exe");
             }
 
             ulong tunLuid = 0;
             if (tunIndex > 0)
             {
-                if (ConvertInterfaceIndexToLuid((uint)tunIndex, out tunLuid) != 0)
-                    tunLuid = 0;
+                uint luidErr = ConvertInterfaceIndexToLuid((uint)tunIndex, out tunLuid);
+                if (luidErr != 0 || tunLuid == 0)
+                    throw new InvalidOperationException($"Защита WFP: не удалось определить LUID адаптера VPN (индекс {tunIndex}, код 0x{luidErr:X8}).");
             }
 
             Check(FwpmTransactionBegin0(engine, 0), "начать транзакцию");
@@ -80,20 +85,25 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
             // 2. Блокировка глобального IPv6 (если включена)
             if (blockIpv6)
             {
-                engine.AddIpv6Guard(sublayerKey, allowTunLuid: 0, appId, "DanyaVPN · IPv6 block");
+                engine.AddIpv6Guard(sublayerKey, allowTunLuid: 0, appId, "DanyaVPN · IPv6 block", includeRecv: killSwitch);
             }
 
             // 3. Kill Switch (если включён)
             if (killSwitch)
             {
-                engine.AddKillSwitchV4(sublayerKey, tunLuid, appId);
+                if (tunLuid == 0 && !string.IsNullOrWhiteSpace(Environment.ProcessPath))
+                {
+                    if (FwpmGetAppIdFromFileName0(Environment.ProcessPath, out selfAppId) != 0)
+                        selfAppId = IntPtr.Zero;
+                }
+                engine.AddKillSwitchV4(sublayerKey, tunLuid, appId, selfAppId);
                 if (!blockIpv6)
                 {
-                    engine.AddIpv6Guard(sublayerKey, allowTunLuid: tunLuid, appId, "DanyaVPN · Kill Switch IPv6");
+                    engine.AddIpv6Guard(sublayerKey, allowTunLuid: tunLuid, appId, "DanyaVPN · Kill Switch IPv6", includeRecv: true);
                 }
             }
 
-            engine.AddQBitPolicy(sublayerKey, tunIndex, qBitDirect);
+            engine.AddQBitPolicy(sublayerKey, tunIndex, qBitDirect && (!killSwitch || tunLuid != 0));
             Check(FwpmTransactionCommit0(engine), "включить фильтры");
             return engine;
         }
@@ -104,6 +114,7 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
         }
         finally
         {
+            if (selfAppId != IntPtr.Zero) FwpmFreeMemory0(ref selfAppId);
             if (appId != IntPtr.Zero) FwpmFreeMemory0(ref appId);
         }
     }
@@ -151,7 +162,7 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
             blob = Marshal.AllocHGlobal(Marshal.SizeOf<Blob>());
             Marshal.StructureToPtr(new Blob { Size = checked((uint)(suffix.Length + 1) * 2), Data = data }, blob, false);
             var app = new Condition(AleAppId, MatchPrefix, FwpByteBlobType, (UIntPtr)blob.ToInt64());
-            foreach (var layer in new[] { AleAuthConnectV4, AleAuthConnectV6 })
+            foreach (var layer in new[] { AleAuthConnectV4, AleAuthConnectV6, AleAuthRecvAcceptV4, AleAuthRecvAcceptV6 })
                 AddFilter(sublayer, layer, "DanyaVPN · " + exe + " deny", ActionBlock, WeightAppBlock, [app]);
         }
         finally
@@ -182,14 +193,16 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
             {
                 var app = new Condition(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)id.ToInt64());
                 // Default deny, even before Wintun exists and when Kill Switch is off.
-                foreach (var layer in new[] { AleAuthConnectV4, AleAuthConnectV6 })
+                foreach (var layer in new[] { AleAuthConnectV4, AleAuthConnectV6, AleAuthRecvAcceptV4, AleAuthRecvAcceptV6 })
                     AddFilter(sublayer, layer, "DanyaVPN · qBittorrent deny", ActionBlock, WeightAppBlock, [app]);
                 if (!direct || !trustedLocation) continue;
                 foreach (var luid in PhysicalRoutes(tunIndex))
                 {
+                    var pLuid = (UIntPtr)AllocUInt64(luid, allocs).ToInt64();
                     AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · qBittorrent direct IPv4",
-                        ActionPermit, WeightDirect, [app, new(IpLocalInterface, MatchEqual, FwpUint64,
-                            (UIntPtr)AllocUInt64(luid, allocs).ToInt64())]);
+                        ActionPermit, WeightDirect, [app, new(IpLocalInterface, MatchEqual, FwpUint64, pLuid)]);
+                    AddFilter(sublayer, AleAuthRecvAcceptV4, "DanyaVPN · qBittorrent direct IPv4 inbound",
+                        ActionPermit, WeightDirect, [app, new(IpLocalInterface, MatchEqual, FwpUint64, pLuid)]);
                     QBitAllowed = true;
                 }
             }
@@ -214,24 +227,28 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
         AddFilter(sublayer, layer, "DanyaVPN · DNS/DoT protection", ActionBlock, WeightBlock, list.ToArray());
     }
 
-    void AddIpv6Guard(Guid sublayer, ulong allowTunLuid, IntPtr appId, string blockName)
+    void AddIpv6Guard(Guid sublayer, ulong allowTunLuid, IntPtr appId, string blockName, bool includeRecv = false)
     {
         var allocs = new List<IntPtr>();
         try
         {
-            AddV6PermitMask(sublayer, allocs, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 128, "DanyaVPN · Allow IPv6 loopback");
-            AddV6PermitMask(sublayer, allocs, [0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 10, "DanyaVPN · Allow IPv6 link-local");
-            AddV6PermitMask(sublayer, allocs, [0xFC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 7, "DanyaVPN · Allow IPv6 ULA");
-            if (appId != IntPtr.Zero)
-                AddFilter(sublayer, AleAuthConnectV6, "DanyaVPN · Allow xray IPv6", ActionPermit, WeightPermit,
-                    [new(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)appId.ToInt64())]);
-            if (allowTunLuid != 0)
+            var layers = includeRecv ? new[] { AleAuthConnectV6, AleAuthRecvAcceptV6 } : new[] { AleAuthConnectV6 };
+            foreach (var layer in layers)
             {
-                var pLuid = AllocUInt64(allowTunLuid, allocs);
-                AddFilter(sublayer, AleAuthConnectV6, "DanyaVPN · Allow TUN IPv6", ActionPermit, WeightPermit,
-                    [new(IpLocalInterface, MatchEqual, FwpUint64, (UIntPtr)(ulong)pLuid.ToInt64())]);
+                AddV6PermitMask(sublayer, layer, allocs, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 128, "DanyaVPN · Allow IPv6 loopback");
+                AddV6PermitMask(sublayer, layer, allocs, [0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 10, "DanyaVPN · Allow IPv6 link-local");
+                AddV6PermitMask(sublayer, layer, allocs, [0xFC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 7, "DanyaVPN · Allow IPv6 ULA");
+                if (appId != IntPtr.Zero)
+                    AddFilter(sublayer, layer, "DanyaVPN · Allow xray IPv6", ActionPermit, WeightPermit,
+                        [new(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)appId.ToInt64())]);
+                if (allowTunLuid != 0)
+                {
+                    var pLuid = AllocUInt64(allowTunLuid, allocs);
+                    AddFilter(sublayer, layer, "DanyaVPN · Allow TUN IPv6", ActionPermit, WeightPermit,
+                        [new(IpLocalInterface, MatchEqual, FwpUint64, (UIntPtr)(ulong)pLuid.ToInt64())]);
+                }
+                AddFilter(sublayer, layer, blockName, ActionBlock, WeightBlock, []);
             }
-            AddFilter(sublayer, AleAuthConnectV6, blockName, ActionBlock, WeightBlock, []);
         }
         finally
         {
@@ -239,28 +256,47 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
         }
     }
 
-    void AddKillSwitchV4(Guid sublayer, ulong tunLuid, IntPtr appId)
+    void AddKillSwitchV4(Guid sublayer, ulong tunLuid, IntPtr appId, IntPtr selfAppId)
     {
         var allocs = new List<IntPtr>();
         try
         {
-            AddV4PermitMask(sublayer, allocs, 0x7F000000u, 0xFF000000u, "DanyaVPN · Kill Switch allow loopback");
-            AddV4PermitMask(sublayer, allocs, 0x0A000000u, 0xFF000000u, "DanyaVPN · Kill Switch allow LAN 10/8");
-            AddV4PermitMask(sublayer, allocs, 0xAC100000u, 0xFFF00000u, "DanyaVPN · Kill Switch allow LAN 172.16/12");
-            AddV4PermitMask(sublayer, allocs, 0xC0A80000u, 0xFFFF0000u, "DanyaVPN · Kill Switch allow LAN 192.168/16");
-            AddV4PermitMask(sublayer, allocs, 0xA9FE0000u, 0xFFFF0000u, "DanyaVPN · Kill Switch allow link-local");
-            AddV4PermitMask(sublayer, allocs, 0xE0000000u, 0xF0000000u, "DanyaVPN · Kill Switch allow multicast");
-            AddV4PermitMask(sublayer, allocs, 0xFFFFFFFFu, 0xFFFFFFFFu, "DanyaVPN · Kill Switch allow broadcast");
-            if (appId != IntPtr.Zero)
-                AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · Kill Switch allow xray", ActionPermit, WeightPermit,
-                    [new(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)appId.ToInt64())]);
-            if (tunLuid != 0)
+            foreach (var layer in new[] { AleAuthConnectV4, AleAuthRecvAcceptV4 })
             {
-                var pLuid = AllocUInt64(tunLuid, allocs);
-                AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · Kill Switch allow TUN", ActionPermit, WeightPermit,
-                    [new(IpLocalInterface, MatchEqual, FwpUint64, (UIntPtr)(ulong)pLuid.ToInt64())]);
+                AddV4PermitMask(sublayer, layer, allocs, 0x7F000000u, 0xFF000000u, "DanyaVPN · Kill Switch allow loopback");
+                AddV4PermitMask(sublayer, layer, allocs, 0x0A000000u, 0xFF000000u, "DanyaVPN · Kill Switch allow LAN 10/8");
+                AddV4PermitMask(sublayer, layer, allocs, 0xAC100000u, 0xFFF00000u, "DanyaVPN · Kill Switch allow LAN 172.16/12");
+                AddV4PermitMask(sublayer, layer, allocs, 0xC0A80000u, 0xFFFF0000u, "DanyaVPN · Kill Switch allow LAN 192.168/16");
+                AddV4PermitMask(sublayer, layer, allocs, 0xA9FE0000u, 0xFFFF0000u, "DanyaVPN · Kill Switch allow link-local");
+                AddV4PermitMask(sublayer, layer, allocs, 0xE0000000u, 0xF0000000u, "DanyaVPN · Kill Switch allow multicast");
+                AddV4PermitMask(sublayer, layer, allocs, 0xFFFFFFFFu, 0xFFFFFFFFu, "DanyaVPN · Kill Switch allow broadcast");
+                if (appId != IntPtr.Zero)
+                    AddFilter(sublayer, layer, "DanyaVPN · Kill Switch allow xray", ActionPermit, WeightPermit,
+                        [new(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)appId.ToInt64())]);
+                if (tunLuid != 0)
+                {
+                    var pLuid = AllocUInt64(tunLuid, allocs);
+                    AddFilter(sublayer, layer, "DanyaVPN · Kill Switch allow TUN", ActionPermit, WeightPermit,
+                        [new(IpLocalInterface, MatchEqual, FwpUint64, (UIntPtr)(ulong)pLuid.ToInt64())]);
+                }
+                AddFilter(sublayer, layer, "DanyaVPN · Kill Switch IPv4", ActionBlock, WeightBlock, []);
             }
-            AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · Kill Switch IPv4", ActionBlock, WeightBlock, []);
+
+            // Пока TUN не поднят, разрешаем только DanyaVPN.exe TCP/443 к DoH-резолверам для резолва домена сервера.
+            if (tunLuid == 0 && selfAppId != IntPtr.Zero)
+            {
+                var appCond = new Condition(AleAppId, MatchEqual, FwpByteBlobType, (UIntPtr)(ulong)selfAppId.ToInt64());
+                var tcpCond = new Condition(Protocol, MatchEqual, FwpUint8, new UIntPtr(6));
+                var portCond = new Condition(RemotePort, MatchEqual, FwpUint16, new UIntPtr(443));
+                foreach (uint dohIp in new[] { 0x4D580808u, 0x4D580801u, 0x01010101u, 0x08080808u })
+                {
+                    var pAddr = Marshal.AllocHGlobal(Marshal.SizeOf<V4AddrMask>());
+                    allocs.Add(pAddr);
+                    Marshal.StructureToPtr(new V4AddrMask { Addr = dohIp, Mask = 0xFFFFFFFFu }, pAddr, false);
+                    AddFilter(sublayer, AleAuthConnectV4, "DanyaVPN · Kill Switch pre-TUN DoH", ActionPermit, WeightPermit,
+                        [appCond, tcpCond, portCond, new(IpRemoteAddress, MatchEqual, FwpV4AddrMask, (UIntPtr)(ulong)pAddr.ToInt64())]);
+                }
+            }
         }
         finally
         {
@@ -268,22 +304,22 @@ internal sealed class DnsLeakGuard : SafeHandleZeroOrMinusOneIsInvalid
         }
     }
 
-    void AddV4PermitMask(Guid sublayer, List<IntPtr> allocs, uint addrHostOrder, uint maskHostOrder, string name)
+    void AddV4PermitMask(Guid sublayer, Guid layer, List<IntPtr> allocs, uint addrHostOrder, uint maskHostOrder, string name)
     {
         var p = Marshal.AllocHGlobal(Marshal.SizeOf<V4AddrMask>());
         allocs.Add(p);
         Marshal.StructureToPtr(new V4AddrMask { Addr = addrHostOrder, Mask = maskHostOrder }, p, false);
-        AddFilter(sublayer, AleAuthConnectV4, name, ActionPermit, WeightPermit,
+        AddFilter(sublayer, layer, name, ActionPermit, WeightPermit,
             [new(IpRemoteAddress, MatchEqual, FwpV4AddrMask, (UIntPtr)(ulong)p.ToInt64())]);
     }
 
-    void AddV6PermitMask(Guid sublayer, List<IntPtr> allocs, byte[] addr16, byte prefixLen, string name)
+    void AddV6PermitMask(Guid sublayer, Guid layer, List<IntPtr> allocs, byte[] addr16, byte prefixLen, string name)
     {
         var p = Marshal.AllocHGlobal(17);
         allocs.Add(p);
         Marshal.Copy(addr16, 0, p, 16);
         Marshal.WriteByte(p, 16, prefixLen);
-        AddFilter(sublayer, AleAuthConnectV6, name, ActionPermit, WeightPermit,
+        AddFilter(sublayer, layer, name, ActionPermit, WeightPermit,
             [new(IpRemoteAddress, MatchEqual, FwpV6AddrMask, (UIntPtr)(ulong)p.ToInt64())]);
     }
 

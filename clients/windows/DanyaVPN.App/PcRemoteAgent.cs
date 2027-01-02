@@ -41,11 +41,16 @@ public sealed class PcRemoteAgent : IDisposable
     string _activeLink = "";
     bool _rebuildTunnel;
     int _consecutiveFailures;
+    long _outageStartedUnix;
+    string _outageReason = "";
+    readonly List<PendingDrop> _pendingDrops = new();
     string _lastHandledCmdId = "";
     (string id, string state, string detail)? _pendingAck;
     long _lastNotifyTick;
     Task? _loopTask;
     bool _disposed;
+
+    sealed record PendingDrop(string Id, long Started, long Ended, int DurationSec, string Reason);
 
     public PcRemoteAgent(
         AppSettings settings,
@@ -147,6 +152,8 @@ public sealed class PcRemoteAgent : IDisposable
             {
                 if (!await EnsureTunnelAsync(ct))
                 {
+                    if (_settings.FindRemoteServer() is not null)
+                        RecordHeartbeatFailure("служебный туннель не поднялся");
                     delay = TimeSpan.FromSeconds(10);
                 }
                 else
@@ -174,12 +181,29 @@ public sealed class PcRemoteAgent : IDisposable
                             ["detail"] = a.detail,
                         };
                     }
+                    if (_pendingDrops.Count > 0)
+                    {
+                        var arr = new JsonArray();
+                        foreach (var d in _pendingDrops.Take(5))
+                        {
+                            arr.Add(new JsonObject
+                            {
+                                ["id"] = d.Id,
+                                ["started"] = d.Started,
+                                ["ended"] = d.Ended,
+                                ["durationSec"] = d.DurationSec,
+                                ["reason"] = d.Reason,
+                            });
+                        }
+                        payload["routeDrops"] = arr;
+                    }
 
                     using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{LocalAdminPort}/v1/pc/heartbeat")
                     {
                         Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"),
                     };
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _settings.RemoteToken);
+                    req.Headers.ConnectionClose = true;
 
                     using var resp = await _http.SendAsync(req, ct);
                     if (resp.StatusCode == HttpStatusCode.Unauthorized)
@@ -189,22 +213,26 @@ public sealed class PcRemoteAgent : IDisposable
                     }
                     else if (!resp.IsSuccessStatusCode)
                     {
-                        _consecutiveFailures++;
                         LogLine($"heartbeat HTTP {(int)resp.StatusCode}");
-                        if (_consecutiveFailures >= 2)
-                        {
-                            _rebuildTunnel = true;
-                            _consecutiveFailures = 0;
-                        }
+                        RecordHeartbeatFailure($"HTTP {(int)resp.StatusCode}");
                         delay = TimeSpan.FromSeconds(10);
                     }
                     else
                     {
-                        _consecutiveFailures = 0;
+                        CompleteOutageIfOpen();
                         if (ack is not null) _pendingAck = null;
 
                         var text = await resp.Content.ReadAsStringAsync(ct);
                         var node = JsonNode.Parse(text)?.AsObject();
+                        if (node?["ackDrops"] is JsonArray ackDrops)
+                        {
+                            var acked = ackDrops
+                                .Select(x => x?.GetValue<string>())
+                                .Where(x => !string.IsNullOrEmpty(x))
+                                .ToHashSet(StringComparer.Ordinal);
+                            if (acked.Count > 0)
+                                _pendingDrops.RemoveAll(d => acked.Contains(d.Id));
+                        }
                         var cmdObj = node?["command"] as JsonObject;
                         if (cmdObj is not null)
                         {
@@ -240,14 +268,10 @@ public sealed class PcRemoteAgent : IDisposable
             }
             catch (Exception ex)
             {
-                _consecutiveFailures++;
-                if (_consecutiveFailures == 1 || _consecutiveFailures % 6 == 0)
-                    LogLine($"heartbeat error ({_consecutiveFailures}): {ex.GetType().Name}: {ex.Message}");
-                if (_consecutiveFailures >= 2)
-                {
-                    _rebuildTunnel = true;
-                    _consecutiveFailures = 0;
-                }
+                var nextFail = _consecutiveFailures + 1;
+                if (nextFail == 1 || nextFail % 6 == 0)
+                    LogLine($"heartbeat error ({nextFail}): {ex.GetType().Name}: {ex.Message}");
+                RecordHeartbeatFailure(ex is TaskCanceledException or TimeoutException ? "таймаут TCP 443" : ex.GetType().Name);
                 delay = TimeSpan.FromSeconds(10);
             }
 
@@ -255,6 +279,39 @@ public sealed class PcRemoteAgent : IDisposable
             try { await _wake.WaitAsync(delay, ct); }
             catch (OperationCanceledException) { break; }
         }
+    }
+
+    void RecordHeartbeatFailure(string reason)
+    {
+        _consecutiveFailures++;
+        if (_consecutiveFailures >= 2)
+        {
+            if (_outageStartedUnix == 0)
+            {
+                _outageStartedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 10;
+                _outageReason = reason.Length > 100 ? reason[..100] : reason;
+            }
+            _rebuildTunnel = true;
+            _consecutiveFailures = 0;
+        }
+    }
+
+    void CompleteOutageIfOpen()
+    {
+        _consecutiveFailures = 0;
+        if (_outageStartedUnix <= 0) return;
+        var ended = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var dur = (int)Math.Clamp(ended - _outageStartedUnix, 1, 86400);
+        var started = _outageStartedUnix;
+        var reason = _outageReason;
+        _outageStartedUnix = 0;
+        _outageReason = "";
+        if (dur < 15) return;
+        var drop = new PendingDrop(Guid.NewGuid().ToString("N")[..16], started, ended, dur, reason);
+        _pendingDrops.Add(drop);
+        if (_pendingDrops.Count > 10)
+            _pendingDrops.RemoveRange(0, _pendingDrops.Count - 10);
+        LogLine($"route drop recorded: {dur}s ({reason})");
     }
 
     async Task<bool> EnsureTunnelAsync(CancellationToken ct)

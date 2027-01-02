@@ -15,7 +15,7 @@ public final class VpnTile extends TileService {
 
     @Override public void onClick() {
         DanyaVpnService.State st = DanyaVpnService.state;
-        if (st == DanyaVpnService.State.ON || st == DanyaVpnService.State.CONNECTING) {
+        if (st == DanyaVpnService.State.ON || st == DanyaVpnService.State.CONNECTING || DanyaVpnService.killSwitchBlocking) {
             DanyaVpnService.stop(this);
         } else if (VpnService.prepare(this) == null) {
             DanyaVpnService.start(this);
@@ -30,11 +30,14 @@ public final class VpnTile extends TileService {
         Tile t = getQsTile();
         if (t == null) return;
         DanyaVpnService.State st = DanyaVpnService.state;
-        t.setState(st == DanyaVpnService.State.ON ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        boolean ksBlock = st == DanyaVpnService.State.ERROR && DanyaVpnService.killSwitchBlocking;
+        t.setState(st == DanyaVpnService.State.ON || ksBlock ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         t.setLabel("DanyaVPN");
         if (android.os.Build.VERSION.SDK_INT >= 29)
             t.setSubtitle(st == DanyaVpnService.State.ON ? DanyaVpnService.healthTitle()
-                    : st == DanyaVpnService.State.CONNECTING ? "Подключаюсь…" : "Выключен");
+                    : st == DanyaVpnService.State.CONNECTING ? "Подключаюсь…"
+                    : ksBlock ? "Kill Switch · блокировка"
+                    : st == DanyaVpnService.State.ERROR ? "Ошибка" : "Выключен");
         t.updateTile();
     }
 }

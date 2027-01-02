@@ -15,7 +15,7 @@ import java.util.List;
 /**
  * Подписки (ссылка https://…, как в Happ/INCY): список серверов, который обновляется сам.
  * Батарея: обновляем только когда открыто приложение или включается VPN, и не чаще раза в 6 часов.
- * Своё приложение идёт мимо туннеля, поэтому сначала пробуем напрямую; не вышло и VPN включён — через VPN.
+ * Пока VPN активен, подключается или держит Kill Switch, запросы идут строго через VPN (без прямого обхода).
  */
 final class Subscriptions {
     private static final String TAG = "DanyaVPN";
@@ -137,6 +137,7 @@ final class Subscriptions {
                     && !"слишком большой ответ".equals(reason)
                     && !"Недопустимое перенаправление".equals(reason)
                     && !"Нужен HTTPS-адрес".equals(reason)
+                    && !"VPN подключается или удерживает Kill Switch".equals(reason)
                     && (reason == null || !reason.matches("сервер ответил [0-9]{3}")))
                 reason = "проверьте соединение и формат данных";
             return "Ошибка подписки: " + reason;
@@ -145,21 +146,40 @@ final class Subscriptions {
 
     /** meta[0] — название из заголовка profile-title, meta[1] — «осталось / истекает» из subscription-userinfo. */
     private static String fetch(String url, String[] meta) throws Exception {
-        try {
-            return fetch(url, meta, Proxy.NO_PROXY);
-        } catch (Exception direct) {
-            if (direct instanceof IllegalStateException) throw direct;
-            if (DanyaVpnService.state != DanyaVpnService.State.ON || !url.toLowerCase().startsWith("https://")) throw direct;
-            Log.i(TAG, "подписка напрямую не загрузилась, пробую через VPN");
-            java.util.Map<String, String> h = new java.util.HashMap<>();
-            h.put("User-Agent", UA);
-            try (ViaVpn.Resp r = ViaVpn.request("GET", url, h, -1, null, 20000)) {
-                if (r.code != 200) throw new IllegalStateException("сервер ответил " + r.code);
-                String title = r.headers.get("profile-title");
-                if (title != null) meta[0] = title.startsWith("base64:") ? XrayConfig.Link.b64(title.substring(7)) : title;
-                meta[1] = userInfo(r.headers.get("subscription-userinfo"));
-                return ViaVpn.readAll(r.body, 4 << 20);
+        if (DanyaVpnService.mustUseVpn()) {
+            if (DanyaVpnService.state != DanyaVpnService.State.ON) {
+                throw new IllegalStateException("VPN подключается или удерживает Kill Switch");
             }
+            if (!url.toLowerCase(java.util.Locale.US).startsWith("https://")) {
+                throw new IllegalStateException("Нужен HTTPS-адрес");
+            }
+            return fetchViaVpn(url, meta, 0);
+        }
+        return fetch(url, meta, Proxy.NO_PROXY);
+    }
+
+    private static String fetchViaVpn(String url, String[] meta, int redirects) throws Exception {
+        URL endpoint = new URL(url);
+        if (!"https".equals(endpoint.getProtocol())) throw new IllegalStateException("Нужен HTTPS-адрес");
+        java.util.Map<String, String> h = new java.util.HashMap<>();
+        h.put("User-Agent", UA);
+        try (ViaVpn.Resp r = ViaVpn.request("GET", url, h, -1, null, 20000)) {
+            if (r.code == 301 || r.code == 302 || r.code == 303 || r.code == 307 || r.code == 308) {
+                String location = r.headers.get("location");
+                if (redirects >= 5 || location == null)
+                    throw new IllegalStateException("Недопустимое перенаправление");
+                URL next = new URL(endpoint, location);
+                if (!"https".equals(next.getProtocol())) throw new IllegalStateException("Нужен HTTPS-адрес");
+                return fetchViaVpn(next.toExternalForm(), meta, redirects + 1);
+            }
+            if (r.code != 200) throw new IllegalStateException("сервер ответил " + r.code);
+            String title = r.headers.get("profile-title");
+            if (title != null) {
+                title = title.trim();
+                meta[0] = title.startsWith("base64:") ? XrayConfig.Link.b64(title.substring(7)) : title;
+            }
+            meta[1] = userInfo(r.headers.get("subscription-userinfo"));
+            return ViaVpn.readAll(r.body, 4 << 20);
         }
     }
 

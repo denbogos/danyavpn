@@ -342,18 +342,9 @@ final class Updater {
                 return new CheckResult(geoChanged ? "Базы маршрутизации обновлены" : "Канал обновлений не настроен", geoChanged);
             }
         String installed = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
-        HttpURLConnection conn = openHttpsFollowRedirects(
-                "https://api.github.com/repos/" + BuildConfig.GITHUB_REPO + "/releases/latest",
-                10000, 15000, "application/vnd.github+json");
-        String body;
-        try {
-            int code = conn.getResponseCode();
-            if (code == 404) return new CheckResult("Обновлений пока нет", false);
-            if (code != 200) throw new IllegalStateException("GitHub API HTTP " + code);
-            body = new String(readCapped(conn, 2 * 1024 * 1024), java.nio.charset.StandardCharsets.UTF_8);
-        } finally {
-            conn.disconnect();
-        }
+        String apiUrl = "https://api.github.com/repos/" + BuildConfig.GITHUB_REPO + "/releases/latest";
+        String body = fetchPublicText(apiUrl, 10000, 15000, "application/vnd.github+json", 2 * 1024 * 1024, true);
+        if (body == null) return new CheckResult("Обновлений пока нет", false);
         p.lastUpdateCheck(System.currentTimeMillis());
 
         JSONObject rel = new JSONObject(body);
@@ -396,14 +387,8 @@ final class Updater {
             return new CheckResult("Доступна версия " + latest + " на GitHub (без APK/SHA256SUMS.txt)", true);
         }
 
-        String sumsText;
-        HttpURLConnection sc = openHttpsFollowRedirects(sumsUrl, 10000, 15000, null);
-        try {
-            if (sc.getResponseCode() != 200) throw new IllegalStateException("SHA256SUMS HTTP " + sc.getResponseCode());
-            sumsText = new String(readCapped(sc, 64 * 1024), java.nio.charset.StandardCharsets.UTF_8);
-        } finally {
-            sc.disconnect();
-        }
+        String sumsText = fetchPublicText(sumsUrl, 10000, 15000, null, 64 * 1024, false);
+        if (sumsText == null) throw new IllegalStateException("SHA256SUMS HTTP 404");
         String wantHash = null;
         for (String line : sumsText.split("\\r?\\n")) {
             java.util.regex.Matcher hm = java.util.regex.Pattern
@@ -418,38 +403,134 @@ final class Updater {
         File apk = new File(c.getCacheDir(), "update.apk");
         if (!(latest.equals(p.pendingUpdate()) && apk.exists())) {
             File tmp = new File(c.getCacheDir(), "update.apk.tmp");
-            HttpURLConnection ac = openHttpsFollowRedirects(apkUrl, 15000, 60000, null);
             try {
-                if (ac.getResponseCode() != 200) throw new IllegalStateException("APK HTTP " + ac.getResponseCode());
                 final long maxApk = 200L * 1024 * 1024;
-                if (ac.getContentLengthLong() > maxApk) throw new IllegalStateException("слишком большой файл");
-                MessageDigest md = MessageDigest.getInstance("SHA-256");
-                try (InputStream in = ac.getInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
-                    byte[] buf = new byte[1 << 16];
-                    int n;
-                    long total = 0;
-                    while ((n = in.read(buf)) > 0) {
-                        total += n;
-                        if (total > maxApk) throw new IllegalStateException("слишком большой файл");
-                        md.update(buf, 0, n);
-                        out.write(buf, 0, n);
-                    }
-                    out.getFD().sync();
-                }
-                StringBuilder got = new StringBuilder();
-                for (byte x : md.digest()) got.append(String.format("%02x", x));
-                if (!wantHash.equalsIgnoreCase(got.toString())) {
+                String got = downloadPublicFile(apkUrl, tmp, maxApk, 15000, 60000);
+                if (!wantHash.equalsIgnoreCase(got)) {
                     throw new SecurityException("контрольная сумма APK");
                 }
                 if (!tmp.renameTo(apk)) throw new IllegalStateException("не записать APK");
             } finally {
-                ac.disconnect();
                 tmp.delete();
             }
         }
         p.pendingUpdate(latest);
         notifyUpdate(c, latest);
         return new CheckResult("Есть обновление " + latest, true);
+    }
+
+    private static boolean requireVpnOrDirect() {
+        if (DanyaVpnService.mustUseVpn()) {
+            if (DanyaVpnService.state != DanyaVpnService.State.ON) {
+                throw new IllegalStateException("VPN подключается или удерживает Kill Switch");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static String fetchPublicText(String urlStr, int connectMs, int readMs, String accept, long max, boolean allow404) throws Exception {
+        if (requireVpnOrDirect()) {
+            String current = urlStr;
+            java.util.Map<String, String> hdr = new java.util.HashMap<>();
+            hdr.put("User-Agent", "DanyaVPN-Android");
+            if (accept != null) hdr.put("Accept", accept);
+            for (int hops = 0; hops < 6; hops++) {
+                if (current == null || !current.startsWith("https://")) {
+                    throw new SecurityException("Разрешены только HTTPS-адреса");
+                }
+                try (ViaVpn.Resp resp = ViaVpn.request("GET", current, hdr, -1, null, readMs)) {
+                    if (resp.code == 301 || resp.code == 302 || resp.code == 303 || resp.code == 307 || resp.code == 308) {
+                        String loc = resp.headers.get("location");
+                        current = new URL(new URL(current), loc == null ? "" : loc).toString();
+                        continue;
+                    }
+                    if (allow404 && resp.code == 404) return null;
+                    if (resp.code != 200) throw new IllegalStateException("HTTP " + resp.code);
+                    return new String(readCappedStream(resp.body, max), java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+            throw new IllegalStateException("Слишком много перенаправлений HTTPS");
+        }
+        HttpURLConnection conn = openHttpsFollowRedirects(urlStr, connectMs, readMs, accept);
+        try {
+            int code = conn.getResponseCode();
+            if (allow404 && code == 404) return null;
+            if (code != 200) throw new IllegalStateException("HTTP " + code);
+            return new String(readCapped(conn, max), java.nio.charset.StandardCharsets.UTF_8);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static String downloadPublicFile(String urlStr, File tmp, long max, int connectMs, int readMs) throws Exception {
+        if (requireVpnOrDirect()) {
+            String current = urlStr;
+            java.util.Map<String, String> hdr = new java.util.HashMap<>();
+            hdr.put("User-Agent", "DanyaVPN-Android");
+            for (int hops = 0; hops < 6; hops++) {
+                if (current == null || !current.startsWith("https://")) {
+                    throw new SecurityException("Разрешены только HTTPS-адреса");
+                }
+                try (ViaVpn.Resp resp = ViaVpn.request("GET", current, hdr, -1, null, readMs)) {
+                    if (resp.code == 301 || resp.code == 302 || resp.code == 303 || resp.code == 307 || resp.code == 308) {
+                        String loc = resp.headers.get("location");
+                        current = new URL(new URL(current), loc == null ? "" : loc).toString();
+                        continue;
+                    }
+                    if (resp.code != 200) throw new IllegalStateException("APK HTTP " + resp.code);
+                    String cl = resp.headers.get("content-length");
+                    if (cl != null) {
+                        try { if (Long.parseLong(cl.trim()) > max) throw new IllegalStateException("слишком большой файл"); }
+                        catch (NumberFormatException ignored) { }
+                    }
+                    return writeAndSha256(resp.body, tmp, max);
+                }
+            }
+            throw new IllegalStateException("Слишком много перенаправлений HTTPS");
+        }
+        HttpURLConnection ac = openHttpsFollowRedirects(urlStr, connectMs, readMs, null);
+        try {
+            if (ac.getResponseCode() != 200) throw new IllegalStateException("APK HTTP " + ac.getResponseCode());
+            if (ac.getContentLengthLong() > max) throw new IllegalStateException("слишком большой файл");
+            try (InputStream in = ac.getInputStream()) {
+                return writeAndSha256(in, tmp, max);
+            }
+        } finally {
+            ac.disconnect();
+        }
+    }
+
+    private static byte[] readCappedStream(InputStream in, long max) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[1 << 14];
+        int n;
+        long total = 0;
+        while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > max) throw new IllegalStateException("слишком большой файл");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static String writeAndSha256(InputStream in, File tmp, long max) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > max) throw new IllegalStateException("слишком большой файл");
+                md.update(buf, 0, n);
+                out.write(buf, 0, n);
+            }
+            out.getFD().sync();
+        }
+        StringBuilder got = new StringBuilder();
+        for (byte x : md.digest()) got.append(String.format("%02x", x));
+        return got.toString();
     }
 
     private static HttpURLConnection openHttpsFollowRedirects(String urlStr, int connectMs, int readMs, String accept) throws Exception {

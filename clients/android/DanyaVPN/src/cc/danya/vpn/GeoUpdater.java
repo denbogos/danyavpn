@@ -100,23 +100,23 @@ final class GeoUpdater {
     }
 
     private static byte[] downloadBytes(String url, long maxBytes) throws Exception {
-        try {
-            return downloadBytesDirect(url, maxBytes);
-        } catch (Exception direct) {
-            if (DanyaVpnService.state != DanyaVpnService.State.ON || direct instanceof SecurityException
-                    || "слишком большой файл".equals(direct.getMessage())) throw direct;
+        if (DanyaVpnService.mustUseVpn()) {
+            if (DanyaVpnService.state != DanyaVpnService.State.ON) {
+                throw new IllegalStateException("VPN подключается или удерживает Kill Switch");
+            }
             return downloadBytesViaVpn(url, maxBytes);
         }
+        return downloadBytesDirect(url, maxBytes);
     }
 
     private static String downloadToFile(String url, File out, long maxBytes) throws Exception {
-        try {
-            return downloadToFileDirect(url, out, maxBytes);
-        } catch (Exception direct) {
-            if (DanyaVpnService.state != DanyaVpnService.State.ON || direct instanceof SecurityException
-                    || "слишком большой файл".equals(direct.getMessage())) throw direct;
+        if (DanyaVpnService.mustUseVpn()) {
+            if (DanyaVpnService.state != DanyaVpnService.State.ON) {
+                throw new IllegalStateException("VPN подключается или удерживает Kill Switch");
+            }
             return downloadToFileViaVpn(url, out, maxBytes);
         }
+        return downloadToFileDirect(url, out, maxBytes);
     }
 
     private static byte[] downloadBytesDirect(String url, long maxBytes) throws Exception {

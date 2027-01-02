@@ -115,7 +115,84 @@ public sealed class Link
             }
         }
         if (string.IsNullOrEmpty(k.Uuid) || string.IsNullOrEmpty(k.Host) || k.Port <= 0) throw new FormatException("Ссылка неполная");
+        ValidateTransportEncryption(k);
         return k;
+    }
+
+    static bool IsNoneOrEmpty(string? s) =>
+        string.IsNullOrWhiteSpace(s) || s.Trim().Equals("none", StringComparison.OrdinalIgnoreCase);
+
+    static void ValidateTransportEncryption(Link k)
+    {
+        if (k.Proto == "vless")
+        {
+            var enc = k.Q("encryption", "none");
+            var sec = k.Q("security", "none");
+            if (IsNoneOrEmpty(enc) && IsNoneOrEmpty(sec))
+                throw new FormatException("Небезопасная ссылка VLESS без шифрования (encryption=none и security=none).");
+        }
+        else if (k.Proto == "trojan")
+        {
+            var sec = k.Q("security", "tls");
+            if (IsNoneOrEmpty(sec))
+                throw new FormatException("Небезопасная ссылка Trojan без TLS/Reality.");
+        }
+        else if (k.Proto == "vmess")
+        {
+            var scy = k.Q("scy", "auto").Trim();
+            var sec = k.Q("tls", "");
+            if ((scy.Equals("none", StringComparison.OrdinalIgnoreCase) || scy.Equals("zero", StringComparison.OrdinalIgnoreCase)) && IsNoneOrEmpty(sec))
+                throw new FormatException("Небезопасная ссылка VMess без шифрования.");
+        }
+        else if (k.Proto == "ss")
+        {
+            var method = k.Q("method", "").Trim();
+            if (IsNoneOrEmpty(method) || method.Equals("plain", StringComparison.OrdinalIgnoreCase))
+                throw new FormatException("Небезопасная ссылка Shadowsocks без шифрования.");
+        }
+        else if (k.Proto == "json" && k.Json is not null)
+        {
+            ValidateOutboundEncryption(k.Json);
+        }
+    }
+
+    static void ValidateOutboundEncryption(JsonObject j)
+    {
+        var proto = S(j["protocol"]).Trim().ToLowerInvariant();
+        var ss = j["streamSettings"] as JsonObject;
+        var sec = S(ss?["security"], "none");
+        var st = j["settings"] as JsonObject;
+        if (proto == "vless")
+        {
+            string enc = S(st?["encryption"]);
+            if (string.IsNullOrEmpty(enc) && st?["vnext"] is JsonArray vnext && vnext.Count > 0 && vnext[0] is JsonObject srv &&
+                srv["users"] is JsonArray users && users.Count > 0 && users[0] is JsonObject u)
+                enc = S(u["encryption"]);
+            if (IsNoneOrEmpty(enc) && IsNoneOrEmpty(sec))
+                throw new FormatException("Небезопасный JSON-конфиг VLESS без шифрования (encryption=none и security=none).");
+        }
+        else if (proto == "trojan")
+        {
+            if (IsNoneOrEmpty(sec))
+                throw new FormatException("Небезопасный JSON-конфиг Trojan без TLS/Reality.");
+        }
+        else if (proto == "vmess")
+        {
+            string scy = S(st?["security"]);
+            if (string.IsNullOrEmpty(scy) && st?["vnext"] is JsonArray vnext && vnext.Count > 0 && vnext[0] is JsonObject srv &&
+                srv["users"] is JsonArray users && users.Count > 0 && users[0] is JsonObject u)
+                scy = S(u["security"]);
+            if ((scy.Equals("none", StringComparison.OrdinalIgnoreCase) || scy.Equals("zero", StringComparison.OrdinalIgnoreCase)) && IsNoneOrEmpty(sec))
+                throw new FormatException("Небезопасный JSON-конфиг VMess без шифрования.");
+        }
+        else if (proto == "shadowsocks")
+        {
+            string method = S(st?["method"]);
+            if (string.IsNullOrEmpty(method) && st?["servers"] is JsonArray servers && servers.Count > 0 && servers[0] is JsonObject srv)
+                method = S(srv["method"]);
+            if ((IsNoneOrEmpty(method) || method.Equals("plain", StringComparison.OrdinalIgnoreCase)) && IsNoneOrEmpty(sec))
+                throw new FormatException("Небезопасный JSON-конфиг Shadowsocks без шифрования.");
+        }
     }
 
     public static string B64(string s)
@@ -219,7 +296,8 @@ public sealed class Link
 
     public JsonObject Outbound(string tag)
     {
-        if (Proto == "json") { var j = (JsonObject)Json!.DeepClone(); FlattenOutbound(j); j["tag"] = tag; return j; }
+        ValidateTransportEncryption(this);
+        if (Proto == "json") { var j = (JsonObject)Json!.DeepClone(); FlattenOutbound(j); ValidateOutboundEncryption(j); j["tag"] = tag; return j; }
         var o = new JsonObject { ["tag"] = tag };
         switch (Proto)
         {

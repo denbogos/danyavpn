@@ -12,7 +12,8 @@ namespace DanyaVPN;
 /// </summary>
 internal static class GeoUpdater
 {
-    const long MaxDatBytes = 64L * 1024 * 1024;
+    const long MaxIpBytes = 64L * 1024 * 1024;
+    const long MaxSiteBytes = 128L * 1024 * 1024;
     const int MaxSumBytes = 4096;
 
     const string RfGeoip = "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geoip.dat";
@@ -52,8 +53,8 @@ internal static class GeoUpdater
             return (false, "Базы маршрутизации актуальны");
         }
 
-        var geoipBytes = await DownloadBytesAsync(http, RfGeoip, MaxDatBytes, ct).ConfigureAwait(false);
-        var geositeBytes = await DownloadBytesAsync(http, RfGeosite, MaxDatBytes, ct).ConfigureAwait(false);
+        var geoipBytes = await DownloadBytesAsync(http, RfGeoip, MaxIpBytes, ct).ConfigureAwait(false);
+        var geositeBytes = await DownloadBytesAsync(http, RfGeosite, MaxSiteBytes, ct).ConfigureAwait(false);
         if (geoipBytes.Length == 0 || geositeBytes.Length == 0)
             throw new InvalidDataException("Скачаны пустые файлы гео-баз.");
 
@@ -89,12 +90,16 @@ internal static class GeoUpdater
     static async Task<byte[]> DownloadBytesAsync(HttpClient http, string url, long maxBytes, CancellationToken ct)
     {
         if (!IsValidHttpsUrl(url)) throw new InvalidOperationException("Разрешены только HTTPS URL.");
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(http.Timeout);
+        ct = budget.Token;
         using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
         if (resp.Content.Headers.ContentLength is long cl && cl > maxBytes)
             throw new InvalidDataException($"Файл превышает лимит {maxBytes / 1048576} МБ.");
         await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var ms = new MemoryStream();
+        // Avoid doubling the allocation for large known-length .dat files.
+        using var ms = new MemoryStream((int)Math.Max(0, resp.Content.Headers.ContentLength ?? 0));
         var buf = new byte[65536];
         int n;
         while ((n = await src.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
@@ -102,7 +107,7 @@ internal static class GeoUpdater
             if (ms.Length + n > maxBytes) throw new InvalidDataException("Превышен размер файла гео-баз.");
             ms.Write(buf, 0, n);
         }
-        return ms.ToArray();
+        return ms.Length == ms.Capacity ? ms.GetBuffer() : ms.ToArray();
     }
 
     static async Task ValidateWithXrayAsync(string xrayExe, byte[] geoip, byte[] geosite, bool checkRunetfreedom, CancellationToken ct)

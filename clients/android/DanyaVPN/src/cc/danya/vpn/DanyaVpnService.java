@@ -37,7 +37,13 @@ public final class DanyaVpnService extends VpnService {
 
     // Состояние для экрана и плитки
     static volatile State state = State.OFF;
+    static volatile boolean killSwitchBlocking;
     static volatile String message = "";
+
+    /** Единая политика: пока VPN включён, подключается или держит Kill Switch, прямой выход мимо туннеля запрещён. */
+    static synchronized boolean mustUseVpn() {
+        return state == State.ON || state == State.CONNECTING || killSwitchBlocking;
+    }
     static volatile long since = 0;
     /** Начало пользовательского сеанса (сохраняется при смене маршрутизации, сбрасывается при остановке/смене сервера). */
     static volatile long userSessionSince = 0;
@@ -67,7 +73,7 @@ public final class DanyaVpnService extends VpnService {
     static long unsavedBytes() { return Math.max(0, currentLegBytes() - savedBytes); }
     static final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
 
-    private ParcelFileDescriptor tun;
+    private volatile ParcelFileDescriptor tun;
     /** Ядро живёт в отдельном процессе (CoreHost) — при остановке процесс завершается вместе с соединениями. */
     private volatile CoreClient core;
     private static volatile CoreClient liveCore;
@@ -207,7 +213,7 @@ public final class DanyaVpnService extends VpnService {
     }
 
     static void restartIfRunning(Context c) {
-        if (state == State.ON || state == State.CONNECTING) {
+        if (state == State.ON || state == State.CONNECTING || killSwitchBlocking) {
             c.startService(new Intent(c, DanyaVpnService.class).setAction("cc.danya.vpn.RESTART"));
         }
     }
@@ -283,7 +289,11 @@ public final class DanyaVpnService extends VpnService {
     }
 
     private void set(State s, String msg) {
-        state = s;
+        // Publish the replacement state before clearing the previous error guard.
+        synchronized (DanyaVpnService.class) {
+            state = s;
+            if (s == State.CONNECTING || s == State.OFF) killSwitchBlocking = false;
+        }
         message = msg == null ? "" : msg;
         publishState();
     }
@@ -320,7 +330,7 @@ public final class DanyaVpnService extends VpnService {
             requestStart(true);
             return START_STICKY;
         }
-        if (!wanted || "cc.danya.vpn.RESTART".equals(action)) { resetPlan(); requestStart(false); }
+        if (!wanted || state == State.ERROR || "cc.danya.vpn.RESTART".equals(action)) { resetPlan(); requestStart(false); }
         return START_STICKY;
     }
 
@@ -435,6 +445,10 @@ public final class DanyaVpnService extends VpnService {
             b.setConfigureIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
             newTun = b.establish();
             if (newTun == null) throw new IllegalStateException("Нет разрешения на VPN — откройте DanyaVPN и разрешите");
+            if (oldTun != null && oldTun != newTun) {
+                try { oldTun.close(); } catch (Exception ignored) { }
+            }
+            oldTun = null;
             tun = newTun;
 
             CoreClient next = new CoreClient(this, () -> main.post(() -> {
@@ -448,22 +462,15 @@ public final class DanyaVpnService extends VpnService {
             if (token != generation) {
                 try { next.stop(); } catch (Exception ignored) { }
                 core = null;
-                if (oldTun == null || oldTun != newTun) {
+                if (!wanted || destroyed) {
                     try { newTun.close(); } catch (Exception ignored) { }
-                    tun = oldTun;
+                    tun = null;
                 }
                 return;
             }
             next.start(config, assets.getAbsolutePath(), newTun);
-            if (oldTun != null && oldTun != newTun) {
-                try { oldTun.close(); } catch (Exception ignored) { }
-            }
             main.post(() -> connected(token, next, link, profileName, p));
         } catch (Throwable e) {
-            if (newTun != null && newTun != oldTun) {
-                try { newTun.close(); } catch (Exception ignored) { }
-                tun = oldTun;
-            }
             final String errMsg = e.getMessage() == null ? e.toString() : e.getMessage();
             final boolean keepTun = p.killSwitch() && wanted && tun != null;
             if (keepTun) stopCoreProcessOnly();
@@ -491,6 +498,7 @@ public final class DanyaVpnService extends VpnService {
         serverLink = link.raw;
         liveCore = next;
         activeService = this;
+        killSwitchBlocking = false;
         int uid = Process.myUid();
         rx0 = TrafficStats.getUidRxBytes(uid);
         tx0 = TrafficStats.getUidTxBytes(uid);
@@ -909,6 +917,7 @@ public final class DanyaVpnService extends VpnService {
             main.removeCallbacks(netRestartRetry);
             main.removeCallbacks(networkLostGrace);
             resetHealth(Health.FAILED);
+            killSwitchBlocking = true;
             set(State.ERROR, reason + " Kill Switch блокирует трафик — переподключите или выключите VPN.");
             showNotification("Kill Switch активен · " + reason);
             lifecycle.execute(this::stopCoreProcessOnly);
@@ -920,6 +929,7 @@ public final class DanyaVpnService extends VpnService {
     private void requestStop(State next, String reason) {
         resetPlan();
         wanted = false;
+        killSwitchBlocking = false;
         int token = invalidateSession();
         unwatchNetwork();
         set(next, reason);

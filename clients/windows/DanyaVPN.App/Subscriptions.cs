@@ -37,9 +37,18 @@ public static class Subscriptions
     {
         try
         {
-            using var h = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            if (!Uri.TryCreate(s.Url, UriKind.Absolute, out var endpoint) || endpoint.Host.Length == 0)
+                return "Ошибка подписки: некорректный адрес";
+            bool local = endpoint.Scheme == "http" && endpoint.Host == "127.0.0.1";
+            if (!local && endpoint.Scheme != "https")
+                return "Ошибка подписки: для внешних адресов требуется HTTPS";
+            // Never forward a local exception to another HTTP origin.
+            using var h = new HttpClient(new HttpClientHandler { AllowAutoRedirect = !local })
+            {
+                Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 4 * 1024 * 1024
+            };
             h.DefaultRequestHeaders.UserAgent.ParseAdd(UA);
-            using var r = await h.GetAsync(s.Url);
+            using var r = await h.GetAsync(endpoint);
             if (!r.IsSuccessStatusCode) throw new InvalidOperationException("сервер ответил " + (int)r.StatusCode);
             var text = (await r.Content.ReadAsStringAsync()).Trim();
             var found = new List<Server>();
@@ -88,7 +97,15 @@ public static class Subscriptions
         }
         catch (Exception e)
         {
-            return "Ошибка подписки: " + e.Message;
+            // A network exception can include a private subscription URL.
+            return "Ошибка подписки: " + (e switch
+            {
+                OperationCanceledException => "время ожидания истекло",
+                InvalidOperationException when e.Message.StartsWith("сервер ответил ", StringComparison.Ordinal)
+                    || e.Message == "в подписке нет понятных серверов" => e.Message,
+                HttpRequestException => "проверьте соединение и размер ответа (до 4 МиБ)",
+                _ => "проверьте адрес и формат данных"
+            });
         }
     }
 

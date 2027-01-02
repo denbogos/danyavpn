@@ -6,6 +6,8 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -619,7 +621,7 @@ namespace DanyaVPN.Setup
             if (autostart && !opts.NoTask)
             {
                 Report(progress, 92, "Настройка автозапуска при входе в Windows…");
-                int code = RunSchtasks(string.Format("/Create /TN \"{0}\" /TR \"\\\"{1}\\\" --autostart\" /SC ONLOGON /RL HIGHEST /F", Program.TaskName, exePath));
+                int code = CreateAutostartTask(Program.TaskName, exePath, targetDir);
                 if (code != 0)
                     throw new InvalidOperationException(string.Format("Не удалось создать задачу автозапуска (код {0}).", code));
             }
@@ -721,6 +723,98 @@ namespace DanyaVPN.Setup
                     {
                         p.Dispose();
                     }
+                }
+            }
+        }
+
+        private static string BuildAutostartTaskXml(string taskName, string exePath, string workDir, string sid)
+        {
+            string task = SecurityElement.Escape(taskName);
+            string exe = SecurityElement.Escape(exePath);
+            string dir = SecurityElement.Escape(workDir);
+            string user = SecurityElement.Escape(sid);
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-16\"?>");
+            sb.AppendLine("<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">");
+            sb.AppendLine("  <RegistrationInfo>");
+            sb.AppendLine("    <Description>DanyaVPN autostart</Description>");
+            sb.AppendFormat("    <URI>\\{0}</URI>", task);
+            sb.AppendLine();
+            sb.AppendLine("  </RegistrationInfo>");
+            sb.AppendLine("  <Triggers>");
+            sb.AppendLine("    <LogonTrigger>");
+            sb.AppendLine("      <Enabled>true</Enabled>");
+            sb.AppendFormat("      <UserId>{0}</UserId>", user);
+            sb.AppendLine();
+            sb.AppendLine("      <Delay>PT5S</Delay>");
+            sb.AppendLine("    </LogonTrigger>");
+            sb.AppendLine("  </Triggers>");
+            sb.AppendLine("  <Principals>");
+            sb.AppendLine("    <Principal id=\"Author\">");
+            sb.AppendFormat("      <UserId>{0}</UserId>", user);
+            sb.AppendLine();
+            sb.AppendLine("      <LogonType>InteractiveToken</LogonType>");
+            sb.AppendLine("      <RunLevel>HighestAvailable</RunLevel>");
+            sb.AppendLine("    </Principal>");
+            sb.AppendLine("  </Principals>");
+            sb.AppendLine("  <Settings>");
+            sb.AppendLine("    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
+            sb.AppendLine("    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>");
+            sb.AppendLine("    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>");
+            sb.AppendLine("    <AllowHardTerminate>true</AllowHardTerminate>");
+            sb.AppendLine("    <StartWhenAvailable>true</StartWhenAvailable>");
+            sb.AppendLine("    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>");
+            sb.AppendLine("    <IdleSettings>");
+            sb.AppendLine("      <StopOnIdleEnd>false</StopOnIdleEnd>");
+            sb.AppendLine("      <RestartOnIdle>false</RestartOnIdle>");
+            sb.AppendLine("    </IdleSettings>");
+            sb.AppendLine("    <AllowStartOnDemand>true</AllowStartOnDemand>");
+            sb.AppendLine("    <Enabled>true</Enabled>");
+            sb.AppendLine("    <Hidden>false</Hidden>");
+            sb.AppendLine("    <RunOnlyIfIdle>false</RunOnlyIfIdle>");
+            sb.AppendLine("    <WakeToRun>false</WakeToRun>");
+            sb.AppendLine("    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
+            sb.AppendLine("    <Priority>7</Priority>");
+            sb.AppendLine("    <RestartOnFailure>");
+            sb.AppendLine("      <Interval>PT1M</Interval>");
+            sb.AppendLine("      <Count>3</Count>");
+            sb.AppendLine("    </RestartOnFailure>");
+            sb.AppendLine("  </Settings>");
+            sb.AppendLine("  <Actions Context=\"Author\">");
+            sb.AppendLine("    <Exec>");
+            sb.AppendFormat("      <Command>{0}</Command>", exe);
+            sb.AppendLine();
+            sb.AppendLine("      <Arguments>--autostart</Arguments>");
+            sb.AppendFormat("      <WorkingDirectory>{0}</WorkingDirectory>", dir);
+            sb.AppendLine();
+            sb.AppendLine("    </Exec>");
+            sb.AppendLine("  </Actions>");
+            sb.AppendLine("</Task>");
+            return sb.ToString();
+        }
+
+        private static int CreateAutostartTask(string taskName, string exePath, string workDir)
+        {
+            WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            string sid = (identity != null && identity.User != null) ? identity.User.Value : null;
+            if (string.IsNullOrEmpty(sid))
+                throw new InvalidOperationException("Не удалось определить SID текущего пользователя.");
+
+            string xmlPath = Path.Combine(Path.GetTempPath(), "danyavpn-setup-task-" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                File.WriteAllText(xmlPath, BuildAutostartTaskXml(taskName, exePath, workDir, sid), Encoding.Unicode);
+                return RunSchtasks(string.Format("/Create /TN \"{0}\" /XML \"{1}\" /F", taskName, xmlPath));
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(xmlPath))
+                        File.Delete(xmlPath);
+                }
+                catch
+                {
                 }
             }
         }

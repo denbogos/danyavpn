@@ -134,7 +134,85 @@ final class XrayConfig {
             if (k.uuid == null || k.uuid.isEmpty() || k.host == null || k.host.isEmpty() || k.port <= 0)
                 throw new IllegalArgumentException("Ссылка неполная");
             if (k.name == null) k.name = "";
+            validateTransportEncryption(k);
             return k;
+        }
+
+        private static boolean isNoneOrEmpty(String s) {
+            return s == null || s.trim().isEmpty() || "none".equalsIgnoreCase(s.trim());
+        }
+
+        static void validateTransportEncryption(Link k) {
+            if ("vless".equals(k.proto)) {
+                String enc = k.q("encryption", "none");
+                String sec = k.q("security", "none");
+                if (isNoneOrEmpty(enc) && isNoneOrEmpty(sec)) {
+                    throw new IllegalArgumentException("Небезопасная ссылка VLESS без шифрования (encryption=none и security=none).");
+                }
+            } else if ("trojan".equals(k.proto)) {
+                if (isNoneOrEmpty(k.q("security", "tls"))) {
+                    throw new IllegalArgumentException("Небезопасная ссылка Trojan без TLS/Reality.");
+                }
+            } else if ("vmess".equals(k.proto)) {
+                String scy = k.q("scy", "auto").trim();
+                String sec = k.q("tls", "");
+                if (("none".equalsIgnoreCase(scy) || "zero".equalsIgnoreCase(scy)) && isNoneOrEmpty(sec)) {
+                    throw new IllegalArgumentException("Небезопасная ссылка VMess без шифрования.");
+                }
+            } else if ("ss".equals(k.proto)) {
+                String method = k.q("method", "").trim();
+                if (isNoneOrEmpty(method) || "plain".equalsIgnoreCase(method)) {
+                    throw new IllegalArgumentException("Небезопасная ссылка Shadowsocks без шифрования.");
+                }
+            } else if ("json".equals(k.proto) && k.json != null) {
+                validateOutboundEncryption(k.json);
+            }
+        }
+
+        static void validateOutboundEncryption(JSONObject j) {
+            String proto = j.optString("protocol", "").trim().toLowerCase(java.util.Locale.US);
+            JSONObject ss = j.optJSONObject("streamSettings");
+            String sec = ss == null ? "none" : ss.optString("security", "none");
+            JSONObject st = j.optJSONObject("settings");
+            if ("vless".equals(proto)) {
+                String enc = st == null ? "" : st.optString("encryption", "");
+                if (enc.isEmpty() && st != null) {
+                    JSONArray vnext = st.optJSONArray("vnext");
+                    JSONObject srv = vnext != null && vnext.length() > 0 ? vnext.optJSONObject(0) : null;
+                    JSONArray users = srv != null ? srv.optJSONArray("users") : null;
+                    JSONObject u = users != null && users.length() > 0 ? users.optJSONObject(0) : null;
+                    if (u != null) enc = u.optString("encryption", "");
+                }
+                if (isNoneOrEmpty(enc) && isNoneOrEmpty(sec)) {
+                    throw new IllegalArgumentException("Небезопасный JSON-конфиг VLESS без шифрования (encryption=none и security=none).");
+                }
+            } else if ("trojan".equals(proto)) {
+                if (isNoneOrEmpty(sec)) {
+                    throw new IllegalArgumentException("Небезопасный JSON-конфиг Trojan без TLS/Reality.");
+                }
+            } else if ("vmess".equals(proto)) {
+                String scy = st == null ? "" : st.optString("security", "");
+                if (scy.isEmpty() && st != null) {
+                    JSONArray vnext = st.optJSONArray("vnext");
+                    JSONObject srv = vnext != null && vnext.length() > 0 ? vnext.optJSONObject(0) : null;
+                    JSONArray users = srv != null ? srv.optJSONArray("users") : null;
+                    JSONObject u = users != null && users.length() > 0 ? users.optJSONObject(0) : null;
+                    if (u != null) scy = u.optString("security", "");
+                }
+                if (("none".equalsIgnoreCase(scy.trim()) || "zero".equalsIgnoreCase(scy.trim())) && isNoneOrEmpty(sec)) {
+                    throw new IllegalArgumentException("Небезопасный JSON-конфиг VMess без шифрования.");
+                }
+            } else if ("shadowsocks".equals(proto)) {
+                String method = st == null ? "" : st.optString("method", "");
+                if (method.isEmpty() && st != null) {
+                    JSONArray servers = st.optJSONArray("servers");
+                    JSONObject srv = servers != null && servers.length() > 0 ? servers.optJSONObject(0) : null;
+                    if (srv != null) method = srv.optString("method", "");
+                }
+                if ((isNoneOrEmpty(method) || "plain".equalsIgnoreCase(method.trim())) && isNoneOrEmpty(sec)) {
+                    throw new IllegalArgumentException("Небезопасный JSON-конфиг Shadowsocks без шифрования.");
+                }
+            }
         }
 
         /** base64 / base64url, с паддингом или без. */
@@ -318,10 +396,11 @@ final class XrayConfig {
         first.add("geoip:private");
         rule(rules, "ip", first, "direct");
         rule(rules, "domain", serverDomains, "direct");
-        // Торренты — всегда напрямую: сервер их блокирует (жалобы правообладателей хостеру), и так быстрее
-        rules.put(new JSONObject().put("type", "field").put("protocol", new JSONArray().put("bittorrent")).put("outboundTag", "direct"));
-        // IPv6 в туннель не попадает (Android его блокирует сам), правило — на всякий случай.
+        // IPv6 в туннель не попадает (Android его блокирует сам), правило — на всякий случай (строго выше BitTorrent).
         rule(rules, "ip", list("::/0"), "block");
+        // В A-full («Всё через VPN») торренты блокируем (на сервере запрещены, напрямую в A-full нельзя).
+        // В B-ai и C-noru — напрямую мимо VPS.
+        rules.put(new JSONObject().put("type", "field").put("protocol", new JSONArray().put("bittorrent")).put("outboundTag", splitDns ? "direct" : "block"));
         rule(rules, "domain", p.blockSites, "block");
         rule(rules, "ip", p.blockIp, "block");
         if (!p.proxySites.isEmpty()) {
@@ -352,11 +431,16 @@ final class XrayConfig {
         if (splitDns) {
             JSONArray dnsServers = new JSONArray();
             if (!p.proxySites.isEmpty()) {
-                JSONArray ps = new JSONArray();
-                for (String s : p.proxySites) ps.put(s);
+                JSONArray ps1 = new JSONArray();
+                JSONArray ps2 = new JSONArray();
+                for (String s : p.proxySites) { ps1.put(s); ps2.put(s); }
                 dnsServers.put(new JSONObject()
-                        .put("address", "1.1.1.1")
-                        .put("domains", ps)
+                        .put("address", "https://1.1.1.1/dns-query")
+                        .put("domains", ps1)
+                        .put("skipFallback", true));
+                dnsServers.put(new JSONObject()
+                        .put("address", "https://8.8.8.8/dns-query")
+                        .put("domains", ps2)
                         .put("skipFallback", true));
             }
             if (!p.globalProxy) {
@@ -381,19 +465,21 @@ final class XrayConfig {
                         .put("address", "https://common.dot.dns.yandex.net/dns-query")
                         .put("skipFallback", true)
                         .put("domains", ruDom));
-                dnsServers.put("1.1.1.1").put("8.8.8.8");
+                dnsServers.put("https://1.1.1.1/dns-query").put("https://8.8.8.8/dns-query");
             }
             dnsCfg = new JSONObject()
                     .put("tag", "dns-internal")
                     .put("queryStrategy", "UseIPv4")
+                    .put("disableFallbackIfMatch", true)
                     .put("hosts", new JSONObject().put("common.dot.dns.yandex.net",
                             new JSONArray().put("77.88.8.8").put("77.88.8.1")))
                     .put("servers", dnsServers);
         } else {
             dnsCfg = new JSONObject()
                     .put("tag", "dns-internal")
-                    .put("servers", new JSONArray().put("1.1.1.1").put("8.8.8.8"))
-                    .put("queryStrategy", "UseIPv4");
+                    .put("servers", new JSONArray().put("https://1.1.1.1/dns-query").put("https://8.8.8.8/dns-query"))
+                    .put("queryStrategy", "UseIPv4")
+                    .put("disableFallbackIfMatch", true);
         }
 
         JSONObject routing = new JSONObject().put("domainStrategy", "AsIs").put("rules", rules);
@@ -485,7 +571,12 @@ final class XrayConfig {
 
     /** Выход Xray для любой поддерживаемой ссылки. */
     static JSONObject outbound(Link l, String tag) throws JSONException {
-        if ("json".equals(l.proto)) return flattenOutbound(new JSONObject(l.json.toString())).put("tag", tag);
+        Link.validateTransportEncryption(l);
+        if ("json".equals(l.proto)) {
+            JSONObject flat = flattenOutbound(new JSONObject(l.json.toString()));
+            Link.validateOutboundEncryption(flat);
+            return flat.put("tag", tag);
+        }
         JSONObject o = new JSONObject().put("tag", tag);
         switch (l.proto) {
             case "vmess": {

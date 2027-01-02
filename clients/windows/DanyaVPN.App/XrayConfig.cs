@@ -82,8 +82,8 @@ public static class XrayConfig
     /// <summary>
     /// Полный конфиг Xray. Порядок правил: свой сервер и локальная сеть напрямую → торренты напрямую →
     /// «через VPN» → «напрямую» → остальное (VPN или напрямую, смотря по профилю).
-    /// В режимах «Кроме РФ» и «Только ИИ» включён Split-DNS: российские домены резолвятся через Yandex DoT (853/TLS, напрямую,
-    /// мимо WFP-блокировки порта 53), а ИИ и зарубежные сайты — строго через 1.1.1.1 внутри VPN.
+    /// В режимах «Кроме РФ» и «Только ИИ» включён Split-DNS: российские домены резолвятся через Yandex DoH (443/HTTPS, напрямую,
+    /// мимо WFP-блокировки портов 53/853), а ИИ и зарубежные сайты — строго через DoH (1.1.1.1 / 8.8.8.8) внутри VPN.
     /// socksPort &gt; 0 — тестовый режим без TUN (ничего в системе не меняет).
     /// </summary>
     public static JsonObject Build(Link l, RouteProfile p, int socksPort = 0, string? endpointIp = null, bool blockIpv6 = true)
@@ -240,9 +240,10 @@ public static class XrayConfig
         var directFirstIps = new List<string>(serverIps) { "geoip:private" };
         Rule("ip", directFirstIps, "direct");
         Rule("domain", serverDomains, "direct");
-        // Торренты — всегда напрямую: сервер их блокирует (жалобы правообладателей хостеру), и так быстрее
-        rules.Add(new JsonObject { ["type"] = "field", ["protocol"] = new JsonArray("bittorrent"), ["outboundTag"] = "direct" });
         if (blockIpv6) Rule("ip", ["::/0"], "block");
+        // В A-full («Всё через VPN») торренты блокируем (на сервере запрещены, напрямую в A-full нельзя).
+        // В B-ai и C-noru — напрямую мимо VPS.
+        rules.Add(new JsonObject { ["type"] = "field", ["protocol"] = new JsonArray("bittorrent"), ["outboundTag"] = splitDns ? "direct" : "block" });
         Rule("domain", p.BlockSites, "block");
         Rule("ip", p.BlockIp, "block");
         if (p.ProxySites.Count > 0)
@@ -276,7 +277,13 @@ public static class XrayConfig
             {
                 dnsServers.Add(new JsonObject
                 {
-                    ["address"] = "1.1.1.1",
+                    ["address"] = "https://1.1.1.1/dns-query",
+                    ["domains"] = new JsonArray(p.ProxySites.Select(x => (JsonNode)x!).ToArray()),
+                    ["skipFallback"] = true,
+                });
+                dnsServers.Add(new JsonObject
+                {
+                    ["address"] = "https://8.8.8.8/dns-query",
                     ["domains"] = new JsonArray(p.ProxySites.Select(x => (JsonNode)x!).ToArray()),
                     ["skipFallback"] = true,
                 });
@@ -296,13 +303,14 @@ public static class XrayConfig
                     ["skipFallback"] = true,
                     ["domains"] = ruDomainsArr,
                 });
-                dnsServers.Add(JsonValue.Create("1.1.1.1"));
-                dnsServers.Add(JsonValue.Create("8.8.8.8"));
+                dnsServers.Add(JsonValue.Create("https://1.1.1.1/dns-query"));
+                dnsServers.Add(JsonValue.Create("https://8.8.8.8/dns-query"));
             }
             dnsCfg = new JsonObject
             {
                 ["tag"] = "dns-internal",
                 ["queryStrategy"] = "UseIPv4",
+                ["disableFallbackIfMatch"] = true,
                 ["hosts"] = new JsonObject
                 {
                     ["common.dot.dns.yandex.net"] = new JsonArray("77.88.8.8", "77.88.8.1"),
@@ -315,8 +323,9 @@ public static class XrayConfig
             dnsCfg = new JsonObject
             {
                 ["tag"] = "dns-internal",
-                ["servers"] = new JsonArray("1.1.1.1", "8.8.8.8"),
+                ["servers"] = new JsonArray("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"),
                 ["queryStrategy"] = "UseIPv4",
+                ["disableFallbackIfMatch"] = true,
             };
         }
 

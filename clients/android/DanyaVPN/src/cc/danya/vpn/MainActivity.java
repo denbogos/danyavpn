@@ -348,6 +348,12 @@ public final class MainActivity extends Activity {
                 if (offline && DanyaVpnService.state == DanyaVpnService.State.ERROR) toggle();
                 else if (!offline && DanyaVpnService.state == DanyaVpnService.State.ON) requestLatency();
             }));
+            if (offline && DanyaVpnService.killSwitchBlocking) {
+                ((LinearLayout)panel[1]).addView(sheetItem("x", "Выключить VPN", "Снять блокировку Kill Switch", true, true, v -> {
+                    dialog.dismiss();
+                    DanyaVpnService.stop(this);
+                }));
+            }
             dialog.show();
             return;
         }
@@ -3372,6 +3378,7 @@ public final class MainActivity extends Activity {
         LinearLayout vpn = settingsSection(panel, "VPN и система");
         settingsToggle(vpn, "Kill Switch", "Удерживает туннель при сбое ядра, чтобы трафик не ушёл напрямую", prefs.killSwitch(), checked -> {
             prefs.killSwitch(checked);
+            if (!checked && DanyaVpnService.killSwitchBlocking) DanyaVpnService.stop(this);
             Toast.makeText(this, checked ? "Kill Switch включён" : "Kill Switch выключен", Toast.LENGTH_SHORT).show();
         });
         settingsAction(vpn, dialog, "Приложения без VPN", "Выбрать исключения", null, this::showExcludedApps);
